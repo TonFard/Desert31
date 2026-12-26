@@ -82,6 +82,29 @@ internal sealed class Observations
         return null;
     }
 
+    internal static bool LocalLobbyActive()
+    {
+        using(var current=Process.GetCurrentProcess())
+        foreach(string name in new[]{"双击开始","DisplayTest","SSJJLocalServer.Lobby"})
+        {
+            bool active=false;
+            foreach(var p in Process.GetProcessesByName(name))
+            using(p){
+                try{
+                    if(active || p.SessionId!=current.SessionId)continue;
+                    string path=ImagePath(p.Id);
+                    if(path==null)continue;
+                    active=path.EndsWith(@"\V26本地房间\2016组件\display\DisplayTest.exe",StringComparison.OrdinalIgnoreCase) ||
+                           path.EndsWith(@"\V26本地房间\2016组件\server\SSJJLocalServer.Lobby.exe",StringComparison.OrdinalIgnoreCase) ||
+                           (name=="双击开始" && File.Exists(Path.Combine(Path.GetDirectoryName(path),"文件校验.sha256")));
+                }catch(InvalidOperationException){}
+                catch(System.ComponentModel.Win32Exception){}
+            }
+            if(active)return true;
+        }
+        return false;
+    }
+
     internal static Observations Read(string launcher)
     {
         string dir=Path.GetDirectoryName(launcher);
@@ -157,7 +180,7 @@ internal sealed class Inspection
             req.Timeout=5000;
             req.ReadWriteTimeout=5000;
             req.AllowAutoRedirect=false;
-            req.UserAgent="Desert31-OfficialSetup/1.1";
+            req.UserAgent="Desert31-OfficialSetup/1.2";
             using(var resp=(HttpWebResponse)req.GetResponse())
                 return (int)resp.StatusCode>=200&&(int)resp.StatusCode<300;
         }

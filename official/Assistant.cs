@@ -9,24 +9,27 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Reflection;
 
-[assembly: AssemblyTitle("Desert31 · 4399 微端助手")]
-[assembly: AssemblyDescription("独立工具，安装并打开官方在线微端。资源由官方客户端管理。")]
+[assembly: AssemblyTitle("Desert31 · 死亡沙漠人机助手")]
+[assembly: AssemblyDescription("检测已有 V26 大厅、官方组件和本地人机。")]
 [assembly: AssemblyCompany("Desert31 contributors")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 internal sealed class Assistant : Form
 {
     readonly Color bg=Color.FromArgb(17,26,37), card=Color.FromArgb(28,43,58),
         light=Color.FromArgb(242,246,247), faint=Color.FromArgb(177,195,211),
         green=Color.FromArgb(114,225,193),gold=Color.FromArgb(255,193,102);
-    readonly Label[] marks=new Label[7], lines=new Label[7];
+    readonly Label[] marks=new Label[8], lines=new Label[8];
     readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer{Interval=3000};
     Label status,info;
     Button action,select,rescan;
     Panel progress;
-    enum Mode { Busy, Stop, Retry, Install, Launch, Observe, Waiting }
+    enum Mode { Busy, Stop, Retry, Install, Launch, Observe, Waiting, Play, Pick, StopCheck }
     Mode mode;
-    string client,package;
+    string client,package,chosenRoot;
+    Lobby lobby;
+    Button chooseLobby;
+    CancellationTokenSource lobbyWork;
     Process wizard;
     bool working;
     volatile bool closing;
@@ -81,19 +84,19 @@ internal sealed class Assistant : Form
 
     public Assistant(bool preview)
     {
-        Text="Desert31  ·  4399 生死狙击微端助手";
+        Text="Desert31  ·  死亡沙漠人机助手";
         ClientSize=new Size(704,614);StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;BackColor=bg;ForeColor=light;
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
-        TextAt("DESERT31    /    官方在线模式",48,17,430,25,14,gold,true);
+        TextAt("DESERT31    /    本地人机",48,17,430,25,14,gold,true);
         TextAt("死亡沙漠  ·  变异战",46,40,471,45,29,light,true);
-        var version=TextAt("独立安装助手     1.1",455,45,220,32,14,faint,false);
+        var version=TextAt("1 名玩家  +  15 名人机     /     1.2",399,45,276,32,14,faint,false);
         version.TextAlign=ContentAlignment.MiddleRight;
-        string[] names={"运行环境","官方微端","官方安装包","本机组件","启动状态","4399 官网","账号和地图"};
-        int[] rowOrder={0,2,3,4,5,1,6};
+        string[] names={"运行环境","官方微端","官方安装包","本机组件","启动状态","4399 官网","本地大厅","人机策略"};
+        int[] rowOrder={0,2,3,4,5,1,6,7};
         for(int i=0;i<names.Length;i++)
         {
-            int y=102+rowOrder[i]*32;
+            int y=103+rowOrder[i]*28;
             TextAt(names[i],47,y,107,30,15,light,true);
             marks[i]=TextAt("",155,y,78,30,14,faint,true);
             lines[i]=TextAt("",233,y,432,30,14,faint,false);
@@ -101,21 +104,26 @@ internal sealed class Assistant : Form
         progress=new Panel {Location=new Point(28,325),Size=new Size(0,3),BackColor=green};Controls.Add(progress);
         status=TextAt("",29,338,646,35,20,green,true);
         info=TextAt("",29,374,646,48,14,light,false);
-        action=Btn("正在检查",28,434,303,51,true,Act);
-        select=Btn("选择已装微端",343,434,174,51,false,Choose);
-        rescan=Btn("重新自检",529,434,147,51,false,()=>Scan(null));
-        TextAt("入场步骤     在微端登录并完成更新  →  加入或创建房间  →  选择变异战和死亡沙漠",29,491,645,32,14,light,false);
+        action=Btn("正在检查",28,434,269,51,true,Act);
+        select=Btn("选择微端",309,434,110,51,false,Choose);
+        chooseLobby=Btn("选择本地大厅",431,434,129,51,false,PickLobby);
+        rescan=Btn("重新自检",572,434,104,51,false,()=>Scan(client));
+        TextAt("进入本地大厅后     单机服   →   普通变异战   →   死亡沙漠   →   16 人   →   开始游戏",29,491,645,32,14,light,false);
         Link("4399 官网",29,OfficialClient.Home);
         Link("微端直下",174,OfficialClient.Download);
         Link("安装指南",313,OfficialClient.Guide);
         Link("地图资料",457,OfficialClient.Map);
         Link("官方客服",600,OfficialClient.Help);
-        TextAt("游戏资源由官方微端按需加载，开放内容以大厅为准。此助手不提供 V26 离线 AI 对局。",29,572,646,27,13,faint,false);
+        TextAt("需要已有的 V26 本地大厅。官方微端只负责准备战斗组件，不会把本地人机加入官方房间。",29,572,646,27,13,faint,false);
         ResetRows();
         SetMode(Mode.Busy);
         poll.Tick+=delegate{Watch();};
         FormClosing+=delegate(object sender,FormClosingEventArgs e) {
             closing=true;poll.Stop();
+            if(lobbyWork!=null){
+                lobbyWork.Cancel();
+                if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}
+            }
             if(scanToken!=null){
                 scanToken.Cancel();
                 if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();}
@@ -138,7 +146,8 @@ internal sealed class Assistant : Form
         Row(3,"待检查","大厅和战斗组件由官方微端管理",faint);
         Row(4,"待检查","检测同一安装目录下运行的程序",faint);
         Row(5,"检查中","测试官网连接，不影响其他项目",gold);
-        Row(6,"微端内","请本人登录并选图，地图资源由微端按需加载",faint);
+        Row(6,"待检查","需要已有的 V26 五地图版或全资源版",faint);
+        Row(7,"待检查","从本地房间清单识别实际使用的策略",faint);
         SetState("正在检查这台电脑","已经安装的微端会直接使用，无需再次下载。",true);
         progress.Width=0;
     }
@@ -157,13 +166,19 @@ internal sealed class Assistant : Form
     void SetMode(Mode next)
     {
         mode=next;
-        select.Enabled=rescan.Enabled=next!=Mode.Busy && next!=Mode.Stop;
+        select.Enabled=rescan.Enabled=next!=Mode.Busy && next!=Mode.Stop && next!=Mode.StopCheck;
+        chooseLobby.Visible=next!=Mode.Pick;
+        chooseLobby.Enabled=select.Enabled && client!=null && next!=Mode.Pick;
+        select.Width=next==Mode.Pick?251:110;
         action.Enabled=next!=Mode.Busy && next!=Mode.Observe && next!=Mode.Waiting;
         switch(next){
+            case Mode.Play: action.Text=lobby!=null&&lobby.MissingModel?"补齐权重并打开本地大厅":"打开本地 AI 大厅";break;
+            case Mode.Pick: action.Text="选择已有的 V26 大厅";break;
+            case Mode.StopCheck: action.Text="取消校验";break;
             case Mode.Stop: action.Text="取消下载";break;
             case Mode.Retry: action.Text="重新检查并准备";break;
-            case Mode.Install: action.Text="安装并在完成后启动微端";break;
-            case Mode.Launch: action.Text="启动官方微端";break;
+            case Mode.Install: action.Text="安装并打开官方微端";break;
+            case Mode.Launch: action.Text="打开微端准备战斗组件";break;
             case Mode.Waiting: action.Text="等待安装完成…";break;
             case Mode.Observe: action.Text="正在检测运行状态";break;
             default: action.Text="正在检查…";break;
@@ -208,7 +223,7 @@ internal sealed class Assistant : Form
         package=path;
         Missing();
         Row(2,"已核验","13.2 MiB    ·    SHA-256、签名和发布者均匹配",green);
-        SetState("安装包已准备好","点击下方按钮，按官方向导确认安装。安装完成后将自动检查并启动微端。",true);
+        SetState("安装包已准备好","安装后请在微端更新战斗组件。还需另有 V26 本地大厅，仅安装官方微端无法开本地 AI 房。",true);
         SetMode(Mode.Install);
     }
     void ShowClient(Observations live)
@@ -218,26 +233,90 @@ internal sealed class Assistant : Form
         bool seen=live.Lobby && live.Battle;
         Row(3,seen?"已发现":"待更新",
             "大厅"+(live.Lobby?"已发现":"未识别")+"    /    战斗"+(live.Battle?"已发现":"未识别")+"    ·    完整性由微端检查",seen?green:gold);
-        if(live.Running){
-            Row(4,"运行中","已检测到此目录的"+live.Active+"，无需重复启动",green);
-            SetState(live.Active+"正在运行","请在官方窗口查看登录状态和地图加载进度。",true);
-            SetMode(Mode.Observe);action.Text="微端已在运行";
+        if(lobby==null || lobby.Root==null){
+            Row(6,"未发现","请指定含有「双击开始.exe」的 V26 本地目录",gold);
+            Row(7,"待检测","官方微端不会安装 V26 大厅",faint);
+        }else if(lobby.Ready){
+            Row(6,"已识别","V26 本地房间    ·    "+lobby.BattleVersion+" 战斗组件已核验",green);
+            Row(7,lobby.MissingModel?"待补齐":"可用",
+                lobby.Enhanced?(lobby.MissingModel?"已验证随包权重，点击主按钮补齐":"U3800    ·    15 席推理自检通过"):"大厅内置人机    ·    此版本未接入 U3800",lobby.MissingModel?gold:green);
+        }else{
+            Row(6,"未就绪","本地大厅或战斗组件未通过检查",gold);
+            Row(7,"待检测","暂时无法确认房间使用的策略",faint);
+        }
+        if(live.Running||live.Unknown){
+            Row(4,live.Running?"运行中":"未确认",live.Running?"检测到"+live.Active+"，不要同时打开两个大厅":"无法确认进程是否已退出",gold);
+            SetMode(Mode.Observe);action.Text="等待微端退出";
+            SetState("请先完成更新并退出官方微端","准备好战斗组件后，关闭官方窗口并点「重新自检」。本地人机只在 V26 房间中运行。",false);
             launchedUntil=DateTime.MinValue;
+            return;
         }
-        else if(DateTime.UtcNow<launchedUntil){
-            Row(4,"启动中","已发出启动请求，正在等待微端进程",gold);
-            SetState("正在等待官方窗口","如果官方窗口已打开，请在其中完成更新和登录。",true);
+        if(DateTime.UtcNow<launchedUntil){
+            Row(4,"启动中","已请求打开微端，等待进程",gold);
+            SetState("正在等待官方窗口","请在微端内登录和更新，然后退出并重新自检。",true);
             SetMode(Mode.Observe);
+            return;
         }
-        else{
-            Row(4,live.Unknown?"未确认":"未运行",live.Unknown?"无法读取进程路径，请先确认是否已有微端窗口":"点击下方按钮即可打开官方微端",live.Unknown?gold:faint);
+        Row(4,"未运行","当前未发现运行中的官方微端",green);
+        if(lobby==null||lobby.Root==null){
+            SetMode(Mode.Pick);
+            SetState("还缺 V26 本地大厅","选择已安装的五地图版或全资源版。仅安装官方微端无法开本地 AI 房，助手不会自动进入官方服。",false);
+        }else if(lobby.Ready){
+            SetMode(Mode.Play);
+            SetState("可以打开本地大厅",lobby.MissingModel?"点击后仅补齐本地房间缺失的 U3800 权重，不覆盖已有文件。":
+                "点击后将核验全部大厅文件。进入单机服后选好模式、地图和人数，创建房间，点「开始游戏」。",true);
+        }else if(lobby.NeedsBattle){
             SetMode(Mode.Launch);
-            if(live.Unknown)SetState("请先检查是否已有微端窗口","若未打开，点击下方按钮启动。助手不会在状态不明时自动重复启动。",false);
-            else if(launchedUntil!=DateTime.MinValue)
-                SetState("尚未检测到微端进程","请先检查官方窗口。如未启动，可重新尝试或查看安装指南。",false);
-            else if(seen)SetState("已找到官方微端","启动后在官方窗口内完成更新和登录。助手不读取账号，也无法确认地图是否已下载。",true);
-            else SetState("请启动微端检查更新","部分组件尚未识别。保持联网，启动后由官方微端检查并下载所需的游戏文件。",true);
+            SetState("需要兼容的战斗组件","在官方微端内登录并正常更新。完成后退出并重新自检。仅支持匹配的 994_64 或 21_64。",false);
+        }else{
+            SetMode(Mode.Pick);
+            SetState("本地大厅未通过检查",lobby.Error,false);
         }
+    }
+    void PickLobby()
+    {
+        if(working || client==null)return;
+        poll.Stop();
+        using(var dlg=new OpenFileDialog{Title="选择 V26 本地大厅中的双击开始.exe",
+            Filter="V26 本地大厅|双击开始.exe",CheckFileExists=true,RestoreDirectory=true}){
+            if(dlg.ShowDialog(this)==DialogResult.OK){
+                chosenRoot=Path.GetDirectoryName(dlg.FileName);
+                Scan(client);return;
+            }
+        }
+        poll.Start();
+    }
+
+    async Task CheckLobby(string path,CancellationToken token)
+    {
+        Row(6,"检查中","检查本地大厅、AI 和官方战斗组件",gold);
+        SetState("正在检查本地大厅","仅核对已有文件。不会下载第三方游戏资源或登录账号。",true);
+        var result=await Task.Run(()=>Lobby.Find(chosenRoot,path,token));
+        token.ThrowIfCancellationRequested();
+        if(closing)return;
+        lobby=result;
+#if !TEST
+        if(lobby.Ready && chosenRoot!=null)lobby.Remember();
+#endif
+    }
+
+    async void Play()
+    {
+        working=true;poll.Stop();
+        var source=new CancellationTokenSource();
+        lobbyWork=source;
+        var room=lobby;string path=client;
+        SetMode(Mode.StopCheck);
+        SetState("正在核验本地大厅文件","大目录可能需要一些时间。核对成功后才会打开大厅。",true);
+        try{
+            await Task.Run(()=>room.Open(path,source.Token));
+            if(closing)return;
+            SetMode(Mode.Observe);action.Text="已请求打开大厅";
+            SetState("请切到 V26 大厅","单机服 → 普通变异战 → 死亡沙漠 → 16 人。助手无法确认地图是否已载入。",true);
+        }
+        catch(OperationCanceledException){if(!closing)Fail("已取消校验","没有请求启动大厅。");}
+        catch(Exception ex){if(!closing)Fail("未打开本地大厅",ex.Message);}
+        finally{lobbyWork=null;source.Dispose();working=false;if(closing)Close();}
     }
 
     void Fail(string title,string text)
@@ -252,7 +331,7 @@ internal sealed class Assistant : Form
     {
         if(working)return;
         poll.Stop();ReleaseWizard();
-        client=package=null;launchedUntil=DateTime.MinValue;
+        client=package=null;lobby=null;launchedUntil=DateTime.MinValue;
         fileStamp=null;missingSince=DateTime.MinValue;
         working=true;ResetRows();SetMode(Mode.Busy);CheckNetwork();
         bool preparing=false;
@@ -275,7 +354,10 @@ internal sealed class Assistant : Form
             progress.Width=0;
             fileStamp=new FileStamp(result.Client??result.Package);
             if(result.Client!=null){
-                client=result.Client;ShowClient(result.Live);
+                client=result.Client;
+                await CheckLobby(client,token);
+                if(closing)return;
+                ShowClient(result.Live);
             }else Prepared(result.Package);
             poll.Start();
         }
@@ -341,11 +423,14 @@ internal sealed class Assistant : Form
 
     async void Act()
     {
+        if(mode==Mode.StopCheck && lobbyWork!=null){lobbyWork.Cancel();SetMode(Mode.Busy);return;}
         if(mode==Mode.Stop && scanToken!=null){
             SetMode(Mode.Busy);action.Text="正在取消…";scanToken.Cancel();return;
         }
         if(working)return;
-        if(mode==Mode.Retry){Scan(null);return;}
+        if(mode==Mode.Retry){Scan(client);return;}
+        if(mode==Mode.Pick){PickLobby();return;}
+        if(mode==Mode.Play){Play();return;}
         bool install=mode==Mode.Install;
         if(install && !fileStamp.Same()){Scan(null);return;}
         if(!install && mode!=Mode.Launch)return;
@@ -365,7 +450,8 @@ internal sealed class Assistant : Form
                     Row(1,"安装中","等待官方向导完成，安装后会再次验签",gold);
                     SetState("请完成官方安装向导","保持助手开启。点「重新自检」可停止等待和自动启动，不会关闭官方向导。",true);
                     SetMode(Mode.Waiting);
-                }else{client=found;fileStamp=new FileStamp(found);await OpenClient(true);}
+                }else{client=found;fileStamp=new FileStamp(found);await CheckLobby(found,CancellationToken.None);
+                    if(!closing)ShowClient(await Task.Run(()=>Observations.Read(found)));}
             }else await OpenClient(false);
             if(!closing)poll.Start();
         }
@@ -402,6 +488,8 @@ internal sealed class Assistant : Form
                 }
                 missingSince=DateTime.MinValue;
                 var live=await Task.Run(()=>Observations.Read(path));
+                if(!closing && !live.Running && !live.Unknown && mode==Mode.Observe && DateTime.UtcNow>=launchedUntil)
+                    await CheckLobby(path,CancellationToken.None);
                 if(!closing)ShowClient(live);
                 return;
             }
@@ -422,11 +510,13 @@ internal sealed class Assistant : Form
             var found=await Task.Run(()=>OfficialClient.Find(discover()));
             if(closing)return;
             if(found==null){
-                if(installing)SetState("正在等待安装结果","如已取消安装，请点「重新自检」。安装在其他位置时，可选择已装微端。",false);
+                if(installing)SetState("正在等待安装结果","如已取消安装，请点「重新自检」。安装在其他位置时，请点「选择微端」。",false);
                 else if(package!=null && !fileStamp.Same()){poll.Stop();retry=true;}
                 return;
             }
             client=found;fileStamp=new FileStamp(found);
+            await CheckLobby(found,CancellationToken.None);
+            if(closing)return;
             if(installing)await OpenClient(true);
             else{
                 var state=await Task.Run(()=>Observations.Read(found));
@@ -455,6 +545,21 @@ internal sealed class Assistant : Form
             Thread.Sleep(10);
         }while(working || marks[5].Text=="检查中");
         poll.Stop();
+    }
+    internal void ExerciseLobby(string root,string path)
+    {
+        IntPtr owner=Handle;
+        probe=()=>true;
+        chosenRoot=root;
+        Scan(path);Pump();
+        Checks.Assert(mode==Mode.Play && lobby!=null && lobby.Ready,"local AI launch button requires a compatible lobby and official client");
+        Picture(AppDomain.CurrentDomain.BaseDirectory,"verified-local");
+        Act();Pump();
+        Checks.Assert(mode==Mode.Observe && status.Text=="请切到 V26 大厅" && launchRequests==0 && !Visible,
+            "local launch passes full validation with vendor and local processes disabled");
+        chosenRoot=AppDomain.CurrentDomain.BaseDirectory;
+        Scan(path);Pump();
+        Checks.Assert(mode==Mode.Pick && !lobby.Ready && !Visible,"missing local installation never redirects to official multiplayer");
     }
     internal void Exercise(Installer sandbox)
     {
@@ -491,7 +596,7 @@ internal sealed class Assistant : Form
         discover=()=>installed;
         probe=()=>true;
         Scan(null);Pump();
-        Checks.Assert(client!=null && (mode==Mode.Launch||mode==Mode.Observe),
+        Checks.Assert(client!=null && (mode==Mode.Pick||mode==Mode.Play||mode==Mode.Launch||mode==Mode.Observe),
             "hidden UI detects an installed launcher without execution");
         // Force a stale stamp with a test-owned file, leaving the real install untouched.
         string marker=Path.Combine(Path.GetDirectoryName(cache.Target),"stamp.txt");
@@ -501,7 +606,7 @@ internal sealed class Assistant : Form
         Watch();Pump();
         Checks.Assert(fileStamp.Same() && marks[1].Text=="已核验",
             "changed launcher stamp causes fresh signature verification");
-        if(mode==Mode.Launch){
+        if(mode==Mode.Pick||mode==Mode.Launch||mode==Mode.Play){
             client=null;
             waitUntil=DateTime.UtcNow.AddMinutes(1);
             SetMode(Mode.Waiting);
@@ -527,7 +632,12 @@ internal sealed class Assistant : Form
         Row(5,"可连接","官网可访问，游戏服务器状态以微端为准",green);
         Report(Phase.Downloading,45);Picture(folder,"downloading");
         progress.Width=0;Prepared("preview");Picture(folder,"preview");
-        ShowClient(new Observations{Lobby=true,Battle=true});Picture(folder,"installed");
+        client="preview";ShowClient(new Observations{Lobby=true,Battle=true});Picture(folder,"installed");
+        lobby=new Lobby{Root="example",BattleVersion="994_64",Enhanced=true};
+        ShowClient(new Observations{Lobby=true,Battle=true});Picture(folder,"local");
+        lobby=new Lobby{Root="example",BattleVersion="994_64",Enhanced=false};
+        ShowClient(new Observations{Lobby=true,Battle=true});Picture(folder,"builtin");
+        lobby=new Lobby{Root="example",NeedsBattle=true,Error="未找到与 V26 匹配的官方战斗组件。"};
         ShowClient(new Observations{Lobby=true});Picture(folder,"updating");
         ShowClient(new Observations{Lobby=true,Battle=true,Active="战斗程序"});Picture(folder,"running");
     }

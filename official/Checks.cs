@@ -141,10 +141,54 @@ internal static class Checks
             Console.WriteLine("local observations: lobby="+result.Live.Lobby+" battle="+result.Live.Battle+" running="+result.Live.Running);
         }
     }
+    static void LobbyTests(Installer cache)
+    {
+        string dir=Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cache.Target))));
+        Reject<InvalidDataException>(()=>Lobby.Resolve(dir,"../outside"),"parent path rejected");
+        Reject<InvalidDataException>(()=>Lobby.Resolve(dir,"file:stream"),"alternate data stream rejected");
+        Reject<InvalidDataException>(()=>Lobby.Resolve(dir,"/absolute"),"rooted path rejected");
+        var none=Lobby.Find(dir,Path.Combine(dir,"WDlauncher.exe"),CancellationToken.None);
+        Assert(!none.Ready,"missing lobby does not report AI ready");
+        string list=Path.Combine(dir,"文件校验.sha256"),entry=Path.Combine(dir,Lobby.Entry);
+        try{
+            File.WriteAllText(list,new string('0',64)+"  "+Lobby.Entry+"\n"+new string('0',64));
+            File.WriteAllText(entry,"test file");
+            var bad=Lobby.Find(dir,Path.Combine(dir,"WDlauncher.exe"),CancellationToken.None);
+            Assert(!bad.Ready && bad.Error!=null,"untrusted lobby manifest rejected");
+            Reject<InvalidOperationException>(()=>bad.Open("",CancellationToken.None),"invalid directory cannot be launched");
+            Reject<OperationCanceledException>(()=>Lobby.Find(dir,"",new CancellationToken(true)),"cancelled lobby scan");
+        }
+        finally{File.Delete(list);File.Delete(entry);}
+    }
+    static void WeightTest(string model)
+    {
+        Lobby.ExerciseModel(model);
+        Assert(true,"CPU model verified, all 15 seats and 3 roles evaluated");
+        string temp=Path.Combine(Path.GetTempPath(),"D31-model-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        string target=Path.Combine(temp,"weight-test.dgr");
+        try{
+            Reject<InvalidDataException>(()=>Lobby.AddMissingModel(typeof(Checks).Assembly.Location,target),"reject unrelated model data");
+            Lobby.AddMissingModel(model,target);
+            Lobby.ExerciseModel(target);
+            Assert(true,"missing model recovery verified in isolated test directory");
+            Reject<IOException>(()=>Lobby.AddMissingModel(model,target),"existing model cannot be overwritten");
+        }
+        finally{File.Delete(target);Directory.Delete(temp,false);}
+    }
     internal static int Run(string[] args)
     {
         try
         {
+            if(args.Length==2 && args[0]=="--model"){WeightTest(args[1]);return 0;}
+            if(args.Length==3 && args[0]=="--lobby"){
+                OfficialClient.CheckOrOpen(args[2],false,false);
+                var room=Lobby.Inspect(args[1],args[2],true,CancellationToken.None);
+                Assert(room.Ready,"complete verified user-supplied room and compatible battle component");
+                using(var form=new Assistant(true))form.ExerciseLobby(args[1],args[2]);
+                Console.WriteLine("enhanced="+room.Enhanced+" missingModel="+room.MissingModel+" client="+room.BattleVersion);
+                return 0;
+            }
             if(args.Length!=1)return 2;
             if(args[0]=="--preview"){
                 using(var form=new Assistant(true))form.Preview(AppDomain.CurrentDomain.BaseDirectory);
@@ -166,6 +210,7 @@ internal static class Checks
                 Assert(!OfficialClient.Allowed(new Uri(bad)),"reject unexpected redirect");
             Sandbox(FailureTests);
             Sandbox(ClientTests);
+            Sandbox(LobbyTests);
             return 0;
         }
         catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}

@@ -14,6 +14,7 @@ FILES = (
     "official/Checks.cs",
     "official/Inspection.cs",
     "official/Installer.cs",
+    "official/Lobby.cs",
     "official/OfficialClient.cs",
     "official/Start.cs",
     "official/build.ps1",

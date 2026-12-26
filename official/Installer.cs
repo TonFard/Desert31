@@ -133,7 +133,7 @@ internal sealed class Installer
             req.AllowAutoRedirect=false;
             req.Timeout=15000;
             req.ReadWriteTimeout=15000;
-            req.UserAgent="Desert31-OfficialSetup/1.1";
+            req.UserAgent="Desert31-OfficialSetup/1.2";
             using(token.Register(req.Abort))
             using(var response=(HttpWebResponse)req.GetResponse())
             {

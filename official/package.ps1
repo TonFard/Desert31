@@ -1,22 +1,27 @@
 ﻿# SPDX-License-Identifier: MIT
+param([Parameter(Mandatory=$true)][string]$Model)
 $ErrorActionPreference='Stop'
+$weight=Get-Item -LiteralPath $Model
+if ($weight.PSIsContainer -or $weight.Name -cne 'desert31.fp16.dgr' -or $weight.Length -ne 5252488 -or
+    (Get-FileHash -LiteralPath $weight.FullName -Algorithm SHA256).Hash -ne '5de3cc361a5b5078d4a2a1505b78108a8c82b7065d5d656e2ceffe4fc220252a') {
+    throw 'Expected the verified U3800 model named desert31.fp16.dgr'
+}
 Push-Location -LiteralPath $PSScriptRoot
 try {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $license = if (Test-Path -LiteralPath '.\LICENSE' -PathType Leaf) { '.\LICENSE' } else { '..\LICENSE' }
-    $source = @('Assistant.cs','Checks.cs','Inspection.cs','Installer.cs','OfficialClient.cs','Start.cs','build.ps1','package.ps1','README.md','玩家说明.txt',$license)
-    $player = @('bin\Desert31-Setup.exe','玩家说明.txt',$license)
-    $extras = @('bin\Desert31-Setup.exe','玩家说明.txt','bin\preview.png','bin\installed.png','bin\downloading.png')
-    foreach ($file in ($source + $player + $extras)) {
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
-    }
-    $exe=Get-Item -LiteralPath $player[0]
-    foreach ($file in $source) {
-        if ($file.EndsWith('.cs') -and (Get-Item -LiteralPath $file).LastWriteTimeUtc -gt $exe.LastWriteTimeUtc) {
-            throw 'Rebuild and test the current sources before packaging.'
+    & .\build.ps1 | Out-Host
+    & .\bin\Checks.exe --model $weight.FullName | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Model test failed' }
+    $license=if (Test-Path -LiteralPath '.\LICENSE' -PathType Leaf) { '.\LICENSE' } else { '..\LICENSE' }
+    $player=@('bin\Desert31.exe',$weight.FullName,'玩家说明.txt',$license)
+    foreach ($file in $player) {
+        $item=Get-Item -LiteralPath $file
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Expected a regular file for $file"
         }
     }
+    if ((Get-Item -LiteralPath $player[0]).VersionInfo.FileVersion -ne '1.2.0.0') { throw 'Unexpected version' }
     $dist=Join-Path $PSScriptRoot ('bin\release-'+[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
     $null=New-Item -ItemType Directory -Path $dist
 
@@ -40,12 +45,6 @@ try {
             }
         } finally { $zip.Dispose() }
     }
-    New-DesertArchive 'Desert31-官方在线微端助手.zip' $player
-    New-DesertArchive 'Desert31-微端助手-MIT源码.zip' $source
-    foreach ($file in $extras) { Copy-Item -LiteralPath $file -Destination $dist }
-    $sums=Get-ChildItem -LiteralPath $dist -File | Sort-Object -Property Name | ForEach-Object {
-        (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+$_.Name
-    }
-    [IO.File]::WriteAllLines((Join-Path $dist 'SHA256SUMS.txt'),[string[]]$sums,[Text.UTF8Encoding]::new($false))
+    New-DesertArchive 'Desert31-win-x64-v1.2.0.zip' $player
     Write-Output $dist
 } finally { Pop-Location }
