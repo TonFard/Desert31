@@ -1,0 +1,173 @@
+﻿// SPDX-License-Identifier: MIT
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Threading;
+
+internal static class Checks
+{
+    internal static void Assert(bool b,string what)
+    {
+        if(!b)throw new Exception(what);
+        Console.WriteLine("OK "+what);
+    }
+    static void Reject<T>(Action task,string label) where T:Exception
+    {
+        try{task();}
+        catch(T){Assert(true,label);return;}
+        throw new Exception("not rejected: "+label);
+    }
+    static void NoUpdate(Phase s,int n){}
+    static void Offline(string file,Action<Phase,int> update,CancellationToken token)
+    {
+        throw new Exception("unexpected network request");
+    }
+    static void NoStaging(Installer cache)
+    {
+        Assert(Directory.GetFiles(Path.GetDirectoryName(cache.Target),"pending-*").Length==0,"no pending file left");
+    }
+    static void Sandbox(Action<Installer> check)
+    {
+        string root=Path.Combine(Path.GetTempPath(),"D31-test-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var cache=new Installer(root);
+        try{check(cache);}
+        finally{
+            if(File.Exists(cache.Target))File.Delete(cache.Target);
+            var dir=new DirectoryInfo(Path.GetDirectoryName(cache.Target));
+            while(dir!=null&&dir.FullName.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase)){
+                if(dir.Exists)dir.Delete(false);
+                dir=dir.Parent;
+            }
+            Directory.Delete(root,false);
+        }
+    }
+    static Inspection Missing(Installer cache,Installer.Transfer get,Action<Phase,int> update,CancellationToken token)
+    {
+        return Inspection.Scan(new string[0],cache,get,update,token);
+    }
+    static void Download(Installer cache)
+    {
+        Assert(Inspection.Website(),"official homepage answered HTTPS HEAD");
+        var phases=new HashSet<Phase>();
+        int percent=0,requests=0;
+        var result=Missing(cache,(file,update,token)=>{
+            ++requests;
+            if(requests==1)throw new WebException("transient",WebExceptionStatus.ConnectFailure);
+            Installer.Download(file,update,token);
+        },(s,n)=>{
+            phases.Add(s);
+            if(s==Phase.Downloading){
+                if(n<percent||n>100)throw new Exception("invalid progress");
+                percent=n;
+            }
+        },CancellationToken.None);
+        Assert(requests==2 && phases.Contains(Phase.Retry),"recovered from a simulated lost connection");
+        Assert(phases.Contains(Phase.Space)&&phases.Contains(Phase.Connecting)&&phases.Contains(Phase.Verifying)&&percent==100,
+            "automatic download checks disk, HTTPS, progress and signature");
+        Assert(result.Client==null && result.Package==cache.Target && new FileInfo(cache.Target).Length==OfficialClient.Bytes,
+            "absent client prepared verified installer, without launching");
+        NoStaging(cache);
+        var reused=Missing(cache,Offline,NoUpdate,CancellationToken.None);
+        Assert(reused.Package==cache.Target,"second scan rechecks and reuses cache without fetching");
+        using(var output=new FileStream(cache.Target,FileMode.Open,FileAccess.Write,FileShare.None)){
+            output.Position=1;output.WriteByte(0);
+        }
+        Reject<InvalidDataException>(()=>OfficialClient.CheckOrOpen(cache.Target,true,false),"changed bytes rejected before opening");
+        var repaired=Missing(cache,Installer.Download,NoUpdate,CancellationToken.None);
+        OfficialClient.CheckOrOpen(repaired.Package,true,false);
+        Assert(repaired.Package==cache.Target,"damaged cache automatically replaced with verified download");
+        using(var form=new Assistant(true))form.Exercise(cache);
+        NoStaging(cache);
+    }
+    static void FailureTests(Installer cache)
+    {
+        Reject<IOException>(()=>Installer.RequireSpace(OfficialClient.Bytes-1),"insufficient download space");
+        Installer.RequireSpace(OfficialClient.Bytes);
+        using(var stop=new CancellationTokenSource()){
+            stop.Cancel();
+            Reject<OperationCanceledException>(()=>Missing(cache,Offline,NoUpdate,stop.Token),"cancel before network");
+        }
+        using(var stop=new CancellationTokenSource()){
+            Reject<OperationCanceledException>(()=>Missing(cache,(file,update,token)=>{
+                File.WriteAllText(file,"partial");stop.Cancel();
+            },NoUpdate,stop.Token),"cancel mid-transfer");
+        }
+        NoStaging(cache);
+        int attempts=0;
+        Reject<IOException>(()=>Missing(cache,(file,update,token)=>{
+            ++attempts;throw new WebException("test failure",WebExceptionStatus.Timeout);
+        },NoUpdate,CancellationToken.None),"offline after limited retries");
+        Assert(attempts==3,"initial attempt plus two retries");
+        attempts=0;
+        Reject<IOException>(()=>Missing(cache,(file,update,token)=>{
+            ++attempts;throw new WebException("TLS",WebExceptionStatus.TrustFailure);
+        },NoUpdate,CancellationToken.None),"TLS failure stops preparation");
+        Assert(attempts==1,"no retry on trust error");
+        Reject<InvalidDataException>(()=>Missing(cache,(file,update,token)=>{
+            File.WriteAllText(file,"not an installer");
+        },NoUpdate,CancellationToken.None),"bad download rejected");
+        Assert(!File.Exists(cache.Target),"no invalid installer committed");
+        NoStaging(cache);
+    }
+    static void ClientTests(Installer cache)
+    {
+        var idle=new Observations();
+        var active=new Observations{Active="微端"};
+        var unknown=new Observations{Unknown=true};
+        Assert(idle.ShouldStart(true) && !active.ShouldStart(true) && !unknown.ShouldStart(true),
+            "auto-start after setup only if no running or uncertain process");
+        Assert(!active.ShouldStart(false) && unknown.ShouldStart(false),
+            "skip duplicates and allow user-confirmed launch on unknown state");
+        string wrong=typeof(Checks).Assembly.Location;
+        Reject<InvalidDataException>(()=>OfficialClient.VerifySignature(wrong),"Windows rejects unsigned test binary");
+        foreach(bool setup in new[]{true,false})
+            Reject<InvalidDataException>(()=>OfficialClient.CheckOrOpen(wrong,setup,false),"wrong file, setup="+setup);
+        Reject<InvalidDataException>(()=>Inspection.Scan(new[]{wrong},cache,Offline,NoUpdate,CancellationToken.None),
+            "invalid installed path does not start a download");
+        string launcher=@"C:\Games\SSJJ\WDlauncher.exe";
+        Assert(Observations.Classify(launcher,@"C:\Games\SSJJ-other\WDlauncher.exe")==null,"unrelated process ignored");
+        Assert(Observations.Classify(launcher,@"C:\Games\SSJJ\MicroClient64\MicroClient.exe")=="微端","matching client path");
+        Assert(Observations.Classify(launcher,@"C:\Games\SSJJ\battle\v2\SSJJ_BattleClient_Unity.exe")=="战斗程序","matching battle path");
+        var empty=Observations.Read(Path.Combine(Path.GetDirectoryName(cache.Target),"WDlauncher.exe"));
+        Assert(!empty.Battle && !empty.Lobby && !empty.Running,"missing files not reported as ready");
+        var paths=OfficialClient.Candidates();
+        if(paths.Count==0)Console.WriteLine("SKIP no installed client");
+        else{
+            paths.Insert(0,wrong);
+            var result=Inspection.Scan(paths,cache,Offline,NoUpdate,CancellationToken.None);
+            Assert(result.Client!=null&&result.Package==null&&result.Live!=null,"valid installed launcher preferred, no download or execution");
+            Console.WriteLine("local observations: lobby="+result.Live.Lobby+" battle="+result.Live.Battle+" running="+result.Live.Running);
+        }
+    }
+    internal static int Run(string[] args)
+    {
+        try
+        {
+            if(args.Length!=1)return 2;
+            if(args[0]=="--preview"){
+                using(var form=new Assistant(true))form.Preview(AppDomain.CurrentDomain.BaseDirectory);
+                return 0;
+            }
+            if(args[0]=="--download"){
+                Sandbox(Download);
+                Console.WriteLine("OK isolated installer test cleaned up");
+                return 0;
+            }
+            if(args[0]!="--check")return 2;
+            Assert(OfficialClient.Allowed(new Uri(OfficialClient.Download)),"official endpoint");
+            foreach(string bad in new[]{"http://my.4399.com/yxssjj/wd-down?channel=gw",
+                "https://my.4399.com.invalid/yxssjj/wd-down?channel=gw",
+                "https://dl.4399ytzg2.com/myp/not-a-game/file",
+                "https://dl.4399ytzg2.com:8443/myp/game/wd/ssjj/file",
+                "https://dl.4399ytzg2.com/myp/game/wd/ssjj/../bad/file",
+                "https://name@dl.4399ytzg2.com/myp/game/wd/ssjj/file"})
+                Assert(!OfficialClient.Allowed(new Uri(bad)),"reject unexpected redirect");
+            Sandbox(FailureTests);
+            Sandbox(ClientTests);
+            return 0;
+        }
+        catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
+    }
+}

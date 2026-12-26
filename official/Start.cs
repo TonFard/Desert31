@@ -1,0 +1,28 @@
+﻿// SPDX-License-Identifier: MIT
+using System;
+using System.Windows.Forms;
+using System.Net;
+using System.Threading;
+
+internal static class Start
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+#if TEST
+        return Checks.Run(args.Length==0?new[]{"--check"}:args);
+#else
+        if(args.Length!=0)return 2;
+        bool first;
+        using(var single=new Mutex(true,@"Local\Desert31.OfficialSetup.1",out first)){
+            if(!first)return 0;
+            try{Application.Run(new Assistant(false));}
+            finally{single.ReleaseMutex();}
+        }
+        return 0;
+#endif
+    }
+}

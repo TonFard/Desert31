@@ -14,3 +14,15 @@
 !/src/DesertActors.cs
 !/src/RoomPolicy.cs
 !/tests/Check.cs
+!/official/
+!/official/Assistant.cs
+!/official/Checks.cs
+!/official/Inspection.cs
+!/official/Installer.cs
+!/official/OfficialClient.cs
+!/official/Start.cs
+!/official/build.ps1
+!/official/package.ps1
+!/official/README.md
+!/official/玩家说明.txt
+!/official/LICENSE

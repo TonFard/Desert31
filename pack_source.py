@@ -10,6 +10,17 @@ FILES = (
     "LICENSE", "README.md", ".gitignore", ".gitattributes",
     "build.ps1", "pack_source.py", "src/DesertActors.cs", "src/RoomPolicy.cs",
     "examples/LocalRoom.cs", "examples/Preview.cs", "tests/Check.cs",
+    "official/Assistant.cs",
+    "official/Checks.cs",
+    "official/Inspection.cs",
+    "official/Installer.cs",
+    "official/OfficialClient.cs",
+    "official/Start.cs",
+    "official/build.ps1",
+    "official/package.ps1",
+    "official/README.md",
+    "official/玩家说明.txt",
+    "official/LICENSE",
 )
 
 
