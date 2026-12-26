@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent
 FILES = (
     "LICENSE", "README.md", ".gitignore", ".gitattributes",
     "build.ps1", "pack_source.py", "src/DesertActors.cs", "src/RoomPolicy.cs",
-    "examples/LocalRoom.cs", "tests/Check.cs",
+    "examples/LocalRoom.cs", "examples/Preview.cs", "tests/Check.cs",
 )
 
 

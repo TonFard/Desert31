@@ -31,7 +31,7 @@ static class LocalRoom
         }
     }
 
-    static void Run(RoomPolicy policy)
+    internal static int Run(RoomPolicy policy)
     {
         var self = new float[RoomPolicy.SelfSize];
         var entities = new float[RoomPolicy.EntitySize];
@@ -69,5 +69,6 @@ static class LocalRoom
         }
         Console.WriteLine("2 rounds | {0} model decisions | {1} neutral defaults", decisions, fallback);
         if (policy != null && fallback != 0) throw new InvalidOperationException("Decision failed");
+        return decisions;
     }
 }

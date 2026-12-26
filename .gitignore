@@ -9,6 +9,7 @@
 !/README.md
 !/build.ps1
 !/examples/LocalRoom.cs
+!/examples/Preview.cs
 !/pack_source.py
 !/src/DesertActors.cs
 !/src/RoomPolicy.cs
