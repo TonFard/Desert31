@@ -1,0 +1,15 @@
+# Keep this list in sync with FILES in pack_source.py.
+*
+!/examples/
+!/src/
+!/tests/
+!/.gitattributes
+!/.gitignore
+!/LICENSE
+!/README.md
+!/build.ps1
+!/examples/LocalRoom.cs
+!/pack_source.py
+!/src/DesertActors.cs
+!/src/RoomPolicy.cs
+!/tests/Check.cs

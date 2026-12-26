@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+using System;
+
+namespace Desert31
+{
+    // One instance per room, used only by the simulation thread. All times are match milliseconds.
+    public sealed class RoomPolicy
+    {
+        public const string ModelName = "desert31.fp16.dgr";
+        public const string ModelSHA256 = "5de3cc361a5b5078d4a2a1505b78108a8c82b7065d5d656e2ceffe4fc220252a";
+        public const int ModelBytes = 5252488, IntervalMs = 500, Bots = 15;
+        public const int SelfSize = 84, EntitySize = 200, VisibilitySize = 20;
+        readonly DesertActors actors;
+        readonly float[] blank = new float[DesertActors.MemorySize];
+        readonly float[][] memory = new float[Bots + 1][];
+        readonly int[] sides = new int[Bots + 1], last = new int[Bots + 1];
+        float[] next = new float[DesertActors.MemorySize];
+
+        RoomPolicy(string file) : this(new DesertActors(file)) {}
+
+        internal RoomPolicy(DesertActors model)
+        {
+            actors = model;
+            for (int i = 1; i <= Bots; ++i)
+            {
+                memory[i] = new float[DesertActors.MemorySize];
+                Reset(i);
+            }
+        }
+
+        public static bool Supports(int map, int mode, int players)
+        {
+            return map == 31 && mode == 6 && players == Bots + 1;
+        }
+
+        // Never open a file for an unrelated room. The caller can keep its normal bot logic.
+        public static RoomPolicy Open(string file, int map, int mode, int players)
+        {
+            return Supports(map, mode, players) ? new RoomPolicy(file) : null;
+        }
+
+        public void Reset(int seat)
+        {
+            if (seat < 1 || seat > Bots) return;
+            sides[seat] = -1;
+            last[seat] = -1;
+            Array.Clear(memory[seat], 0, memory[seat].Length);
+        }
+
+        public void ResetRound()
+        {
+            for (int seat = 1; seat <= Bots; seat++) Reset(seat);
+        }
+
+        // 0 human, 1 mutant, 2 hero. A mask bit set to 1 permits that action.
+        // A false result never commits an action or advances the per-seat clock.
+        public bool TryStep(int seat, int side, int now, float[] self, float[] entities, byte[] visible,
+                            int maskA, int maskB, out int a, out int b)
+        {
+            a = b = -1;
+            if (seat < 1 || seat > Bots || side < 0 || side > 2 || now < 0 || now < last[seat]) return false;
+            bool changed = side != sides[seat];
+            if (!changed && last[seat] >= 0 && now - last[seat] < IntervalMs) return false;
+            int move, control;
+            if (!actors.TryChoose(seat, side, self, entities, visible, maskA, maskB,
+                                  changed ? blank : memory[seat], next, out move, out control)) return false;
+            if ((maskA & (1 << move)) == 0 || (maskB & (1 << control)) == 0) return false;
+            var swap = memory[seat];
+            memory[seat] = next;
+            next = swap;
+            last[seat] = now;
+            sides[seat] = side;
+            a = move;
+            b = control;
+            return true;
+        }
+    }
+}
