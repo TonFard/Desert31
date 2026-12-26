@@ -11,6 +11,8 @@ try {
     Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     & .\build.ps1 | Out-Host
+    & .\bin\Checks.exe --preview | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Hidden warehouse test failed' }
     & .\bin\Checks.exe --model $weight.FullName | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Model test failed' }
     $license=if (Test-Path -LiteralPath '.\LICENSE' -PathType Leaf) { '.\LICENSE' } else { '..\LICENSE' }
@@ -21,7 +23,7 @@ try {
             throw "Expected a regular file for $file"
         }
     }
-    if ((Get-Item -LiteralPath $player[0]).VersionInfo.FileVersion -ne '1.2.0.0') { throw 'Unexpected version' }
+    if ((Get-Item -LiteralPath $player[0]).VersionInfo.FileVersion -ne '1.3.0.0') { throw 'Unexpected version' }
     $dist=Join-Path $PSScriptRoot ('bin\release-'+[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
     $null=New-Item -ItemType Directory -Path $dist
 
@@ -45,6 +47,6 @@ try {
             }
         } finally { $zip.Dispose() }
     }
-    New-DesertArchive 'Desert31-win-x64-v1.2.0.zip' $player
+    New-DesertArchive 'Desert31-win-x64-v1.3.0.zip' $player
     Write-Output $dist
 } finally { Pop-Location }

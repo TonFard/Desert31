@@ -5,10 +5,11 @@ try {
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $null=New-Item -ItemType Directory -Force -Path 'bin'
     $src=if(Test-Path -LiteralPath '.\src\RoomPolicy.cs'){'.\src'}else{'..\src'}
-    $sources=@('OfficialClient.cs','Installer.cs','Inspection.cs','Lobby.cs','Assistant.cs','Start.cs',(Join-Path $src 'DesertActors.cs'),(Join-Path $src 'RoomPolicy.cs'))
-    & $csc /nologo /optimize+ /codepage:65001 /platform:x64 /target:winexe /out:bin\Desert31.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll @sources
+    $sources=@('OfficialClient.cs','Installer.cs','Inspection.cs','Lobby.cs','Gear.cs','Hall.cs','Assistant.cs','Start.cs',(Join-Path $src 'DesertActors.cs'),(Join-Path $src 'RoomPolicy.cs'))
+    $content=@('/resource:Armory.txt,Armory.txt','/resource:Rules.txt,Rules.txt','/resource:V26Hall.py,V26Hall.py')
+    & $csc @content /nologo /optimize+ /codepage:65001 /platform:x64 /target:winexe /out:bin\Desert31.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll @sources
     if ($LASTEXITCODE -ne 0) {throw 'Build failed'}
-    & $csc /nologo /optimize+ /codepage:65001 /platform:x64 /define:TEST /target:exe /out:bin\Checks.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll @sources Checks.cs
+    & $csc @content /nologo /optimize+ /codepage:65001 /platform:x64 /define:TEST /target:exe /out:bin\Checks.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll @sources Checks.cs
     if ($LASTEXITCODE -ne 0) {throw 'Check build failed'}
     & .\bin\Checks.exe --check
     if ($LASTEXITCODE -ne 0) {throw 'Test failed'}

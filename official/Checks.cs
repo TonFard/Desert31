@@ -149,7 +149,7 @@ internal static class Checks
         Reject<InvalidDataException>(()=>Lobby.Resolve(dir,"/absolute"),"rooted path rejected");
         var none=Lobby.Find(dir,Path.Combine(dir,"WDlauncher.exe"),CancellationToken.None);
         Assert(!none.Ready,"missing lobby does not report AI ready");
-        string list=Path.Combine(dir,"文件校验.sha256"),entry=Path.Combine(dir,Lobby.Entry);
+        string list=Path.Combine(dir,Lobby.Inventory),entry=Path.Combine(dir,Lobby.Entry);
         try{
             File.WriteAllText(list,new string('0',64)+"  "+Lobby.Entry+"\n"+new string('0',64));
             File.WriteAllText(entry,"test file");
@@ -160,6 +160,36 @@ internal static class Checks
         }
         finally{File.Delete(list);File.Delete(entry);}
     }
+    static void GearTests()
+    {
+        var counts=new int[4];
+        var g=new Gear();
+        foreach(Weapon w in Weapon.All){
+            string[] before=g.Encode().Split(',');
+            g.Equip(w);
+            string[] after=g.Encode().Split(',');
+            for(int i=0;i<before.Length;i++)if(i!=3+w.Slot && before[i]!=after[i])
+                throw new Exception("gear overwritten "+w.Name);
+            if(Gear.Parse(g.Encode()).At(w.Slot)!=w)throw new Exception("gear roundtrip "+w.Name);
+            counts[w.Slot]++;
+            var list=Weapon.Search(w.Code,w.Slot);
+            if(!list.Contains(w))throw new Exception("code missing "+w.Code);
+        }
+        Assert(counts[0]==146 && counts[1]==39 && counts[2]==40 && counts[3]==20,"all 245 slot destinations and search codes");
+        Assert(Weapon.Search("ＡＫ－４７",-1)[0].Code=="ak47" && Weapon.Search("黄金 AK",-1)[0].Code=="ak47_g" &&
+               Weapon.Search("AWM 黄金",-1)[0].Code=="awm_g" && Weapon.Search("白银M4",-1)[0].Code=="m4a1_y" &&
+               Weapon.Search("hjawm",-1)[0].Code=="awm_g" && Weapon.Search("尼尔",2).Count>0,
+               "mixed Chinese, full width, initials and partial matches");
+        Assert(Weapon.Search("ak47",2).Count==0 && Weapon.Search("手雷",1).Count==0 &&
+            Weapon.Search("匕首",0).Count==0,"slot filter is strict");
+        string encoded=new Gear().Encode();
+        foreach(string wrong in new[]{"dagger","deagle","flashgrenade","unknown"})
+            Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("ar15",wrong)),"reject invalid primary "+wrong);
+        Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("dagger","ak47")),"reject rifle in melee slot");
+        Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("usp45","grenade")),"reject grenade in sidearm slot");
+        Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("grenade","dagger")),"reject knife in thrown slot");
+    }
+
     static void WeightTest(string model)
     {
         Lobby.ExerciseModel(model);
@@ -185,13 +215,19 @@ internal static class Checks
                 OfficialClient.CheckOrOpen(args[2],false,false);
                 var room=Lobby.Inspect(args[1],args[2],true,CancellationToken.None);
                 Assert(room.Ready,"complete verified user-supplied room and compatible battle component");
-                using(var form=new Assistant(true))form.ExerciseLobby(args[1],args[2]);
+                string path=Path.Combine(Path.GetTempPath(),"v26-bags-"+Guid.NewGuid().ToString("N")+".txt");
+                try{using(var form=new Hall(true,path))form.ExerciseLobby(args[1],args[2]);}
+                finally{if(File.Exists(path))File.Delete(path);}
+                Console.WriteLine(room.Run(args[2],"5,20,2004,ar15,usp45,dagger,grenade,ak47,deagle,-,-,-,-,-,-,-,-,-,-,-,-,-,-,ak47_g,deagle,laser_sword,flashgrenade","audit"));
                 Console.WriteLine("enhanced="+room.Enhanced+" missingModel="+room.MissingModel+" client="+room.BattleVersion);
                 return 0;
             }
             if(args.Length!=1)return 2;
             if(args[0]=="--preview"){
                 using(var form=new Assistant(true))form.Preview(AppDomain.CurrentDomain.BaseDirectory);
+                string test=Path.Combine(Path.GetTempPath(),"v26-bags-"+Guid.NewGuid().ToString("N")+".txt");
+                try{using(var form=new Hall(true,test))form.Exercise(AppDomain.CurrentDomain.BaseDirectory);}
+                finally{if(File.Exists(test))File.Delete(test);}
                 return 0;
             }
             if(args[0]=="--download"){
@@ -211,6 +247,7 @@ internal static class Checks
             Sandbox(FailureTests);
             Sandbox(ClientTests);
             Sandbox(LobbyTests);
+            GearTests();
             return 0;
         }
         catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
