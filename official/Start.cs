@@ -15,6 +15,12 @@ internal static class Start
 #if TEST
         return Checks.Run(args.Length==0?new[]{"--check"}:args);
 #else
+        if(args.Length==1 && args[0]=="--model-check"){
+            try{
+                Lobby.ExerciseModel(System.IO.Path.Combine(Lobby.ExecutableFolder,Desert31.RoomPolicy.ModelName));
+                return 0;
+            }catch(Exception){return 9;}
+        }
         if((args.Length==1 || args.Length==2) && (args[0]=="--check" || args[0]=="--room-check"))
             return Lobby.Diagnose(args.Length==2?args[1]:null,args[0]=="--room-check");
         if(args.Length!=0)return 2;

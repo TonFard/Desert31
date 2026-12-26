@@ -71,7 +71,7 @@ internal sealed class Hall : Form
         editor=editing!=null;
         try{gear=editor?Gear.Parse(editing):Gear.Read(save);}
         catch(Exception){gear=new Gear();badSave=true;}
-        Text="Desert31    ·    V26 本地大厅    /    配装仓库    /    1.3.0";
+        Text="Desert31    ·    V26 本地大厅    /    配装仓库    /    1.4.0 RC1   /   U4200";
         BackColor=bg;ForeColor=white;Font=normal;DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(1024,672);StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
@@ -342,7 +342,7 @@ internal sealed class Hall : Form
     }
     internal void Exercise(string dir)
     {
-        status.Text="V26 已就绪    /    994_64    /    U3800 推理";play.Text="进入本地大厅";
+        status.Text="V26 已就绪    /    994_64    /    U4200 推理";play.Text="进入本地大厅";
         Shot(dir,"hall");
         search.Text="黄金 AK";Equip();
         Checks.Assert(gear.At(0).Code=="ak47_g" && gear.At(1).Code=="usp45","fuzzy result equips primary only");

@@ -180,7 +180,7 @@ internal sealed class Inspection
             req.Timeout=5000;
             req.ReadWriteTimeout=5000;
             req.AllowAutoRedirect=false;
-            req.UserAgent="Desert31-OfficialSetup/1.3";
+            req.UserAgent="Desert31-OfficialSetup/1.4-rc.1";
             using(var resp=(HttpWebResponse)req.GetResponse())
                 return (int)resp.StatusCode>=200&&(int)resp.StatusCode<300;
         }

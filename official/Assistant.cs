@@ -12,7 +12,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("Desert31 · V26 本地大厅")]
 [assembly: AssemblyDescription("本地人机、经典仓库和 V26 组件检查。")]
 [assembly: AssemblyCompany("Desert31 contributors")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 internal sealed class Assistant : Form
 {
@@ -90,7 +90,7 @@ internal sealed class Assistant : Form
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         TextAt("DESERT31    /    组件检查",48,17,430,25,14,gold,true);
         TextAt("死亡沙漠  ·  变异战",46,40,471,45,29,light,true);
-        var version=TextAt("1 名玩家  +  15 名人机     /     1.3",399,45,276,32,14,faint,false);
+        var version=TextAt("1 名玩家  +  15 名人机     /     1.4 RC1",399,45,276,32,14,faint,false);
         version.TextAlign=ContentAlignment.MiddleRight;
         string[] names={"运行环境","官方微端","官方安装包","本机组件","启动状态","4399 官网","V26 组件","人机策略"};
         int[] rowOrder={0,2,3,4,5,1,6,7};
@@ -239,7 +239,7 @@ internal sealed class Assistant : Form
         }else if(lobby.Ready){
             Row(6,"已识别","V26 本地房间    ·    "+lobby.BattleVersion+" 战斗组件已核验",green);
             Row(7,lobby.MissingModel?"待补齐":"可用",
-                lobby.Enhanced?(lobby.MissingModel?"已验证随包权重，点击主按钮补齐":"U3800    ·    15 席推理自检通过"):"大厅内置人机    ·    此版本未接入 U3800",lobby.MissingModel?gold:green);
+                lobby.Enhanced?(lobby.MissingModel?"已验证随包权重，点击主按钮补齐":"U4200    ·    15 席推理自检通过"):"大厅内置人机    ·    此版本未接入 U4200",lobby.MissingModel?gold:green);
         }else{
             Row(6,"未就绪","V26 或战斗组件未通过检查",gold);
             Row(7,"待检测","暂时无法确认房间使用的策略",faint);
@@ -263,7 +263,7 @@ internal sealed class Assistant : Form
             SetState("还缺 V26 本地组件","仓库已可用。开局需已安装的 V26 五地图版或全资源版。官方微端无法提供这部分文件。",false);
         }else if(lobby.Ready){
             SetMode(Mode.Play);
-            SetState("本地房间可用",lobby.MissingModel?"点击后仅补齐本地房间缺失的 U3800 权重，不覆盖已有文件。":
+            SetState("本地房间可用",lobby.MissingModel?"点击后仅补齐本地房间缺失的 U4200 权重，不覆盖已有文件。":
                 "将打开以前的自制 V26 大厅。点「单机服」创建房间，再点「开始游戏」。",true);
         }else if(lobby.NeedsBattle){
             SetMode(Mode.Launch);
@@ -307,7 +307,7 @@ internal sealed class Assistant : Form
     internal string Summary {
         get{
             if(CanPlay && status.Text=="已返回配装仓库")return info.Text;
-            if(CanPlay)return "V26 已就绪    /    "+lobby.BattleVersion+"    /    "+(lobby.MissingModel?"待补齐 U3800 权重":lobby.Label);
+            if(CanPlay)return "V26 已就绪    /    "+lobby.BattleVersion+"    /    "+(lobby.MissingModel?"待补齐 U4200 权重":lobby.Label);
             return status.Text;
         }
     }

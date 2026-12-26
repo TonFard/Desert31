@@ -3,8 +3,8 @@ param([Parameter(Mandatory=$true)][string]$Model)
 $ErrorActionPreference='Stop'
 $weight=Get-Item -LiteralPath $Model
 if ($weight.PSIsContainer -or $weight.Name -cne 'desert31.fp16.dgr' -or $weight.Length -ne 5252488 -or
-    (Get-FileHash -LiteralPath $weight.FullName -Algorithm SHA256).Hash -ne '5de3cc361a5b5078d4a2a1505b78108a8c82b7065d5d656e2ceffe4fc220252a') {
-    throw 'Expected the verified U3800 model named desert31.fp16.dgr'
+    (Get-FileHash -LiteralPath $weight.FullName -Algorithm SHA256).Hash -ne '451e2fd1711df012b44674b9998dc944ba09319124bfbc1a9669b06d8f250a2b') {
+    throw 'Expected the verified U4200 model named desert31.fp16.dgr'
 }
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -23,7 +23,7 @@ try {
             throw "Expected a regular file for $file"
         }
     }
-    if ((Get-Item -LiteralPath $player[0]).VersionInfo.FileVersion -ne '1.3.0.0') { throw 'Unexpected version' }
+    if ((Get-Item -LiteralPath $player[0]).VersionInfo.FileVersion -ne '1.4.0.0') { throw 'Unexpected version' }
     $dist=Join-Path $PSScriptRoot ('bin\release-'+[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
     $null=New-Item -ItemType Directory -Path $dist
 
@@ -47,6 +47,6 @@ try {
             }
         } finally { $zip.Dispose() }
     }
-    New-DesertArchive 'Desert31-win-x64-v1.3.0.zip' $player
+    New-DesertArchive 'Desert31-win-x64-v1.4.0-rc.1.zip' $player
     Write-Output $dist
 } finally { Pop-Location }

@@ -20,15 +20,16 @@ internal sealed class Lobby
     const string Host="server/SSJJLocalServer.Lobby.exe";
     const string Runtime="runtime/python.exe";
     const string BaseCore="e6d9d57850fe44b816b5205d69013972f3c7d7248419026c1882b8bb0d5ad9b7";
-    const string AiCore="97ef551dc85f8ad6c887973535475354f4db827792b9502a052d4d86b517833d";
+    const string PreviousAiCore="97ef551dc85f8ad6c887973535475354f4db827792b9502a052d4d86b517833d";
+    const string AiCore="75a9db4d2d2a228d0479dea6180d513d4ff0640434c89206b449ec8ab6ed89b1";
     internal string Root, BattleVersion, Error;
     internal bool Enhanced, MissingModel, NeedsBattle;
     internal bool Ready { get {return Root!=null && BattleVersion!=null && Error==null;} }
-    internal string Label { get {return Enhanced?"U3800 推理":"内置人机";} }
+    internal string Label { get {return Enhanced?"U4200 推理":"内置人机";} }
 
     static string Home
     {
-        get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Desert31");}
+        get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Desert31-U4200-Test");}
     }
     static string SavedPath { get{return Path.Combine(Home,"local-lobby.txt");} }
     internal static string ExecutableFolder { get{return AppDomain.CurrentDomain.BaseDirectory;} }
@@ -227,6 +228,8 @@ internal sealed class Lobby
         var l=new Lobby{Root=Path.GetFullPath(ComponentRoot(root))};
         string pin;
         byte[] data=Manifest(l.Root,Inventory,out pin);
+        if(pin==PreviousAiCore)
+            throw new InvalidDataException("此目录使用 U3800 战斗服。请选 U4200 版组件，或用 1.3 启动原版。请勿覆盖旧权重。");
         l.Enhanced=pin==AiCore;
         if(!l.Enhanced && pin!=BaseCore)
             throw new InvalidDataException("未识别此 V26 组件清单。请选择五地图版或全资源版的 2016组件 目录。");
@@ -259,7 +262,7 @@ internal sealed class Lobby
     internal static Lobby Find(string selected,string launcher,CancellationToken token,bool deep=false)
     {
         var dirs=selected==null?Folders(ExecutableFolder,Previous()):new[]{selected};
-        Lobby first=null;
+        Lobby first=null, builtin=null;
         foreach(string root in dirs)
         {
             token.ThrowIfCancellationRequested();
@@ -270,10 +273,14 @@ internal sealed class Lobby
             }
             catch(OperationCanceledException){throw;}
             catch(Exception ex){test=new Lobby{Root=root,Error=ex.Message};}
-            if(test.Ready)return test;
+            if(test.Ready){
+                if(test.Enhanced || selected!=null)return test;
+                if(builtin==null)builtin=test;
+                continue;
+            }
             if(first==null || test.NeedsBattle)first=test;
         }
-        return first??new Lobby();
+        return builtin??first??new Lobby();
     }
 
     // --check reads files. --room-check also validates an isolated V26 profile without playing.
