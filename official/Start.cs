@@ -17,7 +17,7 @@ internal static class Start
 #else
         if(args.Length==1 && args[0]=="--model-check"){
             try{
-                Lobby.ExerciseModel(System.IO.Path.Combine(Lobby.ExecutableFolder,Desert31.RoomPolicy.ModelName));
+                Lobby.ExerciseModel(null);
                 return 0;
             }catch(Exception){return 9;}
         }

@@ -1,7 +1,9 @@
 ﻿# SPDX-License-Identifier: MIT
 """Local V26 lobby adapter. Only the temporary offline profile belongs to this process."""
+import json
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 BASE = Path.cwd()
@@ -12,7 +14,12 @@ import lobby_rooms
 import lobby_shop
 import arsenal
 
-CELLS = inventory.SLOTS + inventory.BOMBS[:1]
+CELLS = inventory.SLOTS + inventory.BOMBS
+WIDTH = len(CELLS)
+BAGS = 6
+# The editor keeps independent categories. V26 stores throwables contiguously
+# from bom1, so a flash-only bag must still put its first throwable in bom1.
+THROWN = {7: 3, 9: 4, 8: 5}
 
 
 def require(ok, message):
@@ -20,29 +27,63 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def column_of(row):
+    require(row is not None, '没有对应的本地武器')
+    kind, sub = row['type'], row['subType']
+    if kind == 4:
+        require(sub in THROWN, '未知的投掷物类别')
+        return THROWN[sub]
+    require(kind in (1, 2, 3), '未知的武器类别')
+    return kind - 1
+
+
+def unpack_bag(inv, catalog, bag):
+    result = ['-'] * WIDTH
+    for i, key in enumerate(CELLS):
+        item = inv.bags[bag].get(key)
+        if item:
+            code = item['code_name']
+            col = column_of(catalog.get(code))
+            require((col == i or min(i, col) >= 3) and result[col] == '-',
+                    '背包位置错误或投掷物类别重复')
+            result[col] = code
+    return result
+
+
+def packed_bag(weapons):
+    thrown = [code for code in weapons[3:] if code != '-']
+    return weapons[:3] + thrown + ['-'] * (WIDTH - 3 - len(thrown))
+
+
 def setup(lab, data):
     selected, human, mutant, *codes = data.split(',')
     selected, human, mutant = int(selected), int(human), int(mutant)
-    require(0 <= selected < 6 and 1 <= human <= 20 and 2001 <= mutant <= 2005 and
-            len(codes) == 24, '背包或角色编号无效')
+    require(0 <= selected < BAGS and 1 <= human <= 20 and 2001 <= mutant <= 2005 and
+            len(codes) == WIDTH * BAGS, '背包或角色编号无效')
     table = lab.save.t
     catalog = table['by_code']
     require(len(catalog) == 245 and set(arsenal.PROPS) == set(lobby_rooms.BIO_ITEMS),
             '需要 2016 版装备和道具表')
     wanted = {}
-    for pos, code in enumerate(codes):
-        if code == '-':
-            continue
-        bag, column = divmod(pos, 4)
-        row = catalog.get(code)
-        require(row and row['type'] == column + 1, '装配位置不符合 V26 目录')
-        wanted[bag, CELLS[column]] = code
+    for bag in range(BAGS):
+        logical = codes[WIDTH * bag:WIDTH * (bag + 1)]
+        for column, code in enumerate(logical):
+            if code != '-':
+                require(column_of(catalog.get(code)) == column, '装配位置错误或投掷物同类重复')
+        for slot, code in zip(CELLS, packed_bag(logical)):
+            if code != '-':
+                wanted[bag, slot] = code
 
     # No real account or existing save is read. Each bag may reuse a weapon.
     with inventory.transaction(lab.save.path, True) as db:
+        # Only the temporary profile is changed. The old launcher starts it with one cell.
+        uid = inventory.profile(db)['user_id']
+        raw = json.loads(db.execute('SELECT raw_json FROM player WHERE user_id=?', (uid,)).fetchone()[0])
+        if raw.get('boomCnt') != len(inventory.BOMBS):
+            raw['boomCnt'] = len(inventory.BOMBS)
+            db.execute('UPDATE player SET raw_json=? WHERE user_id=?', (json.dumps(raw), uid))
         inv = inventory.Inventory(db, table)
-        uid = inv.uid
-        require(inv.player['boomCnt'] == 1 and len(inv.bags) == 6, '背包版本不匹配')
+        require(inv.player['boomCnt'] == 3 and len(inv.bags) == BAGS, '背包版本不匹配')
         for sid, (bag, slot) in list(inv.positions.items()):
             inv.unequip(db, bag, sid)
         owned = arsenal.owned(db, uid)
@@ -70,10 +111,18 @@ def setup(lab, data):
         for position, code in wanted.items():
             sid = ids[code].pop() if ids[code] else award(1, catalog[code]['id'])
             planned[position] = sid
-        inv = inventory.Inventory(db, table)
-        for (bag, slot), sid in planned.items():
-            require(inv.items[sid]['slot'] == slot, '拒绝装入错误位置')
-            inv.equip(db, bag, sid)
+        # equip() uses a snapshot to locate the next free bomb cell. Refresh
+        # between layers so multiple throws never overwrite the first one.
+        for i in range(len(inventory.BOMBS)):
+            layer = [(bag, slot, sid) for (bag, slot), sid in planned.items()
+                     if max(0, CELLS.index(slot) - 3) == i]
+            if not layer:
+                continue
+            inv = inventory.Inventory(db, table)
+            for bag, slot, sid in layer:
+                base = inventory.BOMBS[0] if slot in inventory.BOMBS else slot
+                require(inv.items[sid]['slot'] == base, '拒绝装入错误位置')
+                inv.equip(db, bag, sid)
         actual = inventory.Inventory(db, table)
         require({p: actual.items[s]['code_name'] for s, p in actual.positions.items()} == wanted,
                 '背包回读与选择不符')
@@ -82,7 +131,7 @@ def setup(lab, data):
         lab.v = lab.save.view(action, number, 0, lab.v['rev'])
     require(lab.v['selectedBag'] == selected and lab.v['mutantId'] == mutant and
             lab.v['current'] == table['shop_avatar'][human]['name'], '角色或背包回读不符')
-    expected = codes[4 * selected:4 * selected + 4]
+    expected = codes[WIDTH * selected:WIDTH * (selected + 1)]
     if expected[2] == '-':
         expected[2] = 'dagger'
     return selected, human, mutant, expected
@@ -92,7 +141,7 @@ def snapshot(lab):
     """Read the actual six bags, including empty slots, in the editor's order."""
     with inventory.transaction(lab.save.path) as db:
         inv = inventory.Inventory(db, lab.save.t)
-        codes = [inv.bags[b].get(key, {}).get('code_name', '-') for b in range(6) for key in CELLS]
+        codes = [c for b in range(BAGS) for c in unpack_bag(inv, lab.save.t['by_code'], b)]
         return ','.join([str(inv.selected), str(arsenal.avatar(db, inv.uid)), str(arsenal.mutant(db, inv.uid))] + codes)
 
 
@@ -141,8 +190,9 @@ class LocalHall(armory_lab.Lab):
         super().button(x, y, w, h, label, action, gold)
 
     def gear_label(self):
-        thrown = self.v['bagView'][self.v['selectedBag']]['cellBoom1']
-        return super().gear_label() + ' · ' + (thrown['name'] if thrown else '无投掷物')
+        bag = self.v['bagView'][self.v['selectedBag']]
+        thrown = [bag[k]['name'] for k in ('cellBoom1', 'cellBoom2', 'cellBoom3') if bag[k]]
+        return super().gear_label() + ' · ' + (' / '.join(thrown) or '无投掷物')
 
     def stop_game(self, reason='已退出战斗 · 已保留出战配装'):
         super().stop_game(reason)
@@ -195,7 +245,7 @@ class LocalHall(armory_lab.Lab):
         elif choice and choice['kind'] == 1:
             row = self.save.t['shop_weapon'][choice['itemId']]
             fields = snapshot(self).split(',')
-            index = 3 + 4 * int(fields[0]) + row['type'] - 1
+            index = 3 + WIDTH * int(fields[0]) + column_of(row)
             code = row['codeName'].lower()
             fields[index] = '-' if fields[index] == code else code
             setup(self, ','.join(fields))
@@ -210,7 +260,7 @@ class LocalHall(armory_lab.Lab):
     def verify(self):
         state = snapshot(self).split(',')
         selected, human, mutant = map(int, state[:3])
-        expected = state[3 + 4 * selected:7 + 4 * selected]
+        expected = state[3 + WIDTH * selected:3 + WIDTH * (selected + 1)]
         if expected[2] == '-':
             expected[2] = 'dagger'
         verify_room(self, (selected, human, mutant, expected))
@@ -238,7 +288,8 @@ def verify_room(lab, expected):
 
 def check_export(room, weapons):
     slots = room.export(room.current)
-    require((slots + ['-'])[:4] == weapons and not any(s != '-' for s in slots[4:]),
+    packed = packed_bag(weapons)
+    require(slots == (packed if packed[3] != '-' else packed[:3]),
             '出战武器位置校验失败')
     lines = room.loadout.read_text('ascii').splitlines()
     require([s for s in lines if s and not s.startswith('#')] == slots, '房间记录与出战装备不符')
@@ -250,20 +301,29 @@ def audit(lab, room):
     with inventory.transaction(lab.save.path) as db:
         inv = inventory.Inventory(db, table)
         ids = {r['code_name']: sid for sid, r in inv.items.items() if r['item_type'] == 1}
-    counts = [0, 0, 0, 0]
+    # Synthetic metadata verifies three-way layout without adding smoke to the 2016 catalog.
+    require([column_of(dict(type=4, subType=t)) for t in (7, 9, 8)] == [3, 4, 5], '投掷物分类异常')
+    full = ['ar15', 'usp45', 'dagger', 'grenade', 'flashgrenade', 'test_smoke']
+    require(packed_bag(full) == full, '三类投掷位互相覆盖')
+    counts = [0] * WIDTH
     for code, sid in ids.items():
-        column = table['by_code'][code]['type'] - 1
-        with inventory.transaction(lab.save.path, True) as db:
-            inv = inventory.Inventory(db, table)
-            inv.equip(db, inv.selected, sid)
+        column = column_of(table['by_code'][code])
+        if column >= 3:
+            fields = snapshot(lab).split(',')
+            fields[3 + int(fields[0]) * WIDTH + column] = code
+            setup(lab, ','.join(fields))
+        else:
+            with inventory.transaction(lab.save.path, True) as db:
+                inv = inventory.Inventory(db, table)
+                inv.equip(db, inv.selected, sid)
         inv = room.inventory()
-        actual = [inv.bags[inv.selected].get(key, {}).get('code_name', '-') for key in CELLS]
+        actual = unpack_bag(inv, table['by_code'], inv.selected)
         require(actual[column] == code, '错误的武器位置 ' + code)
         if actual[2] == '-':
             actual[2] = 'dagger'
         check_export(room, actual)
         counts[column] += 1
-    require(counts == [146, 39, 40, 20], '武器类别数量错误')
+    require(counts == [146, 39, 40, 19, 1, 0], '武器类别数量错误')
     for op, key, ids in [('equip', 'human', range(1, 21)), ('equip_mutant', 'mutant', range(2001, 2006))]:
         for tid in ids:
             lab.v = lab.save.view(op, tid, 0, lab.v['rev'])
@@ -271,7 +331,7 @@ def audit(lab, room):
     for bag in range(6):
         lab.v = lab.save.view('select_bag', bag, 0, lab.v['rev'])
         require(room.inventory().selected == bag, '背包切换失败')
-    print('245 weapons / 146 primary / 39 secondary / 40 melee / 20 thrown / 25 roles / 8 items / 6 bags OK')
+    print('245 weapons / 146 primary / 39 secondary / 40 melee / 19 grenades / 1 flash / 0 smoke / 25 roles / 8 items / 6 bags OK')
 
 
 def exercise(lab, data):
@@ -289,23 +349,42 @@ def exercise(lab, data):
 
 def edge_cases(lab):
     lab.leave()
-    empty = ','.join(['5', '20', '2004'] + ['-'] * 24)
+    empty = ','.join(['5', '20', '2004'] + ['-'] * (WIDTH * BAGS))
     prepare(lab, setup(lab, empty))
     require(snapshot(lab) == empty, '默认匕首不能写回背包')
     lab.leave()
-    bad = empty.split(',')
-    bad[3] = 'dagger'
-    try:
-        setup(lab, ','.join(bad))
-    except ValueError:
-        require(snapshot(lab) == empty, '非法位置不应影响原有背包')
-    else:
-        raise ValueError('近战武器不能装到主武器位')
-    repeated = ','.join(['0', '2', '2001'] + ['ak47_g', 'deagle', 'laser_sword', 'flashgrenade'] * 6)
+    for bad_bag in (['dagger', '-', '-', '-', '-', '-'],
+                    ['-', '-', '-', 'grenade', 'highgrenade_g', '-'],
+                    ['-', '-', '-', 'grenade', 'grenade', '-'],
+                    ['-', '-', '-', 'flashgrenade', 'flashgrenade', '-'],
+                    ['-', '-', '-', '-', 'flashgrenade', 'highgrenade'],
+                    ['-', '-', '-', '-', '-', 'smoke']):
+        bad = empty.split(',')
+        bad[-WIDTH:] = bad_bag
+        try:
+            setup(lab, ','.join(bad))
+        except ValueError:
+            require(snapshot(lab) == empty, '非法位置不应影响原有背包')
+        else:
+            raise ValueError('错误位置、缺失装备或同类投掷物未被拒绝')
+    flash = empty.split(',')
+    flash[-2] = 'flashgrenade'
+    prepare(lab, setup(lab, ','.join(flash)))
+    require(snapshot(lab).split(',') == flash, '只带闪光弹时回读出错')
+    lab.leave()
+    repeated = ','.join(['0', '2', '2001'] + ['ak47_g', 'deagle', 'laser_sword', 'grenade', 'flashgrenade', '-'] * BAGS)
+    # The item sweep may have needed further copies for other bags. Compare
+    # actual per-code quantities, including any preexisting copies.
+    def quantities():
+        return Counter(r['itemId'] for r in lab.v['warehouse'] if r['kind'] == 1)
+    expected_counts = quantities()
+    for code in ('ak47_g', 'deagle', 'laser_sword', 'grenade', 'flashgrenade'):
+        tid = lab.save.t['by_code'][code]['id']
+        expected_counts[tid] = max(expected_counts[tid], BAGS)
     for _ in range(2):
         setup(lab, repeated)
         require(snapshot(lab) == repeated, '跨背包使用同种装备失败')
-        require(len([r for r in lab.v['warehouse'] if r['kind'] == 1]) == 245 + 20, '重复装备数量异常')
+        require(quantities() == expected_counts, '重复装备数量异常')
     lab.respond(0, 'warehouse')
     lab.respond(0, 'bag5')
     require(lab.v['selectedBag'] == 5, '仓库选择第六背包失败')
@@ -313,10 +392,21 @@ def edge_cases(lab):
     button = next(k for k, row in lab.choices.items() if row['itemId'] == item)
     lab.action(0, button)
     changed = snapshot(lab).split(',')
-    require(changed[23] == '-' and all(changed[3 + 4*b] == 'ak47_g' for b in range(5)),
+    require(changed[-WIDTH] == '-' and all(changed[3 + WIDTH*b] == 'ak47_g' for b in range(5)),
             '卸下武器误改其他背包')
     lab.action(0, button)
     require(snapshot(lab) == '5' + repeated[1:], '装回武器失败')
+    for key, col in [('cellBoom1', 3), ('cellBoom2', 4)]:
+        lab.respond(0, 'bag5')
+        view = lab.v['bagView'][5]
+        button = next(k for k, row in lab.choices.items() if row['itemId'] == view[key]['itemId'])
+        lab.action(0, button)
+        expected = ('5' + repeated[1:]).split(',')
+        expected[-WIDTH + col] = '-'
+        require(snapshot(lab).split(',') == expected, '卸下投掷物影响了其他栏位')
+        lab.action(0, button)
+        require(snapshot(lab) == '5' + repeated[1:], '重新装备投掷物失败')
+    require('手雷' in lab.gear_label() and '闪光弹' in lab.gear_label(), '投掷物摘要不完整')
     page = lab.respond(0, 'map42')
     require(lab.mode == 6 and lab.scene == 31 and page['section'] == 'create' and
             not any(r.get('action') in ('mode14', 'map42') for r in page['rows']), '需要固定房间模式')

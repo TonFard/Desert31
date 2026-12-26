@@ -51,6 +51,7 @@ internal sealed class Lobby
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var above=new DirectoryInfo(app).Parent;
         foreach(string root in new[]{saved,app,above==null?null:above.FullName,Home,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Downloads"),
             Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
             Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)})
         {
@@ -167,10 +168,26 @@ internal sealed class Lobby
         return null;
     }
 
+    // A release opens the embedded weights directly, even if a stale model
+    // happens to be next to the EXE. Only source builds may use a sidecar.
+    static Stream ModelSource(string file)
+    {
+        if(file==null){
+#if EMBED_MODEL
+            var stream=typeof(Lobby).Assembly.GetManifestResourceStream(RoomPolicy.ModelName);
+            if(stream==null)throw new InvalidDataException("内置权重缺失，请重新下载完整的程序。");
+            return stream;
+#else
+            file=Resolve(ExecutableFolder,RoomPolicy.ModelName);
+#endif
+        }
+        return File.OpenRead(file);
+    }
+
     internal static void ExerciseModel(string file)
     {
-        if(!Matches(file,RoomPolicy.ModelSHA256))throw new InvalidDataException("AI 权重缺失或损坏，请重新解压完整的玩家包。");
-        var model=RoomPolicy.Open(file,31,6,16);
+        // DesertActors checks the exact size, SHA-256 and layout before reading any tensors.
+        var model=new RoomPolicy(new DesertActors(ModelSource(file)));
         for(int seat=1;seat<=RoomPolicy.Bots;seat++)
         {
             int a,b;
@@ -187,7 +204,7 @@ internal sealed class Lobby
         string pending=Path.Combine(Path.GetDirectoryName(target),"Desert31-"+Guid.NewGuid().ToString("N")+".tmp");
         bool created=false;
         try{
-            using(var input=File.OpenRead(source))
+            using(var input=ModelSource(source))
             using(var output=new FileStream(pending,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                 created=true;input.CopyTo(output);
             }
@@ -252,9 +269,9 @@ internal sealed class Lobby
         }
         if(l.Enhanced){
             if(entries[Model]!=RoomPolicy.ModelSHA256)throw new InvalidDataException("权重版本不匹配。");
-            ExerciseModel(l.MissingModel?Resolve(ExecutableFolder,RoomPolicy.ModelName):Resolve(l.Root,Model));
+            ExerciseModel(l.MissingModel?null:Resolve(l.Root,Model));
         }
-        l.BattleVersion=Compatible(launcher,l.Root,entries,token);
+        if(launcher!=null)l.BattleVersion=Compatible(launcher,l.Root,entries,token);
         if(l.BattleVersion==null){l.NeedsBattle=true;l.Error="未找到与 V26 匹配的官方战斗组件。";}
         return l;
     }
@@ -273,7 +290,7 @@ internal sealed class Lobby
             }
             catch(OperationCanceledException){throw;}
             catch(Exception ex){test=new Lobby{Root=root,Error=ex.Message};}
-            if(test.Ready){
+            if(test.Ready || (launcher==null && test.NeedsBattle)){
                 if(test.Enhanced || selected!=null)return test;
                 if(builtin==null)builtin=test;
                 continue;
@@ -294,7 +311,7 @@ internal sealed class Lobby
             if(room.NeedsBattle)return 6;
             if(!room.Ready)return 5;
             if(room.MissingModel)return 8;
-            ExerciseModel(Resolve(ExecutableFolder,RoomPolicy.ModelName));
+            ExerciseModel(null);
             if(verifyProfile){
                 EnsureIdle(client);
                 room.Run(client,Gear.Read(Gear.FilePath).Encode(),"check");
@@ -327,7 +344,7 @@ internal sealed class Lobby
 #if TEST
         return Run(launcher,data,exchange==null?"check":"bridge",exchange);
 #else
-        if(verified.MissingModel)AddMissingModel(Resolve(ExecutableFolder,RoomPolicy.ModelName),Resolve(Root,Model));
+        if(verified.MissingModel)AddMissingModel(null,Resolve(Root,Model));
         return Run(launcher,data,"play",exchange);
 #endif
     }

@@ -180,7 +180,7 @@ internal sealed class Inspection
             req.Timeout=5000;
             req.ReadWriteTimeout=5000;
             req.AllowAutoRedirect=false;
-            req.UserAgent="Desert31-OfficialSetup/1.4-rc.1";
+            req.UserAgent="Desert31-OfficialSetup/1.4-rc.2";
             using(var resp=(HttpWebResponse)req.GetResponse())
                 return (int)resp.StatusCode>=200&&(int)resp.StatusCode<300;
         }
@@ -198,14 +198,14 @@ internal sealed class Inspection
     }
 
     internal static Inspection Scan(IEnumerable<string> paths,Installer cache,Installer.Transfer transfer,
-        Action<Phase,int> update,CancellationToken token)
+        Action<Phase,int> update,CancellationToken token,Func<bool> allowDownload=null)
     {
         var result=new Inspection();
         token.ThrowIfCancellationRequested();
         result.Client=OfficialClient.Find(paths);
         token.ThrowIfCancellationRequested();
         if(result.Client!=null)result.Live=Observations.Read(result.Client);
-        else result.Package=cache.Prepare(update,token,transfer);
+        else if(allowDownload==null || allowDownload())result.Package=cache.Prepare(update,token,transfer);
         token.ThrowIfCancellationRequested();
         return result;
     }

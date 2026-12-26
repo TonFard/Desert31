@@ -12,7 +12,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("Desert31 · V26 本地大厅")]
 [assembly: AssemblyDescription("本地人机、经典仓库和 V26 组件检查。")]
 [assembly: AssemblyCompany("Desert31 contributors")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.0.2")]
 
 internal sealed class Assistant : Form
 {
@@ -31,13 +31,14 @@ internal sealed class Assistant : Form
     Button chooseLobby;
     CancellationTokenSource lobbyWork;
     Process wizard;
-    bool working;
+    bool working,modelVerified=false;
     volatile bool closing;
     FileStamp fileStamp;
     DateTime missingSince;
     int networkCheck;
     Func<List<string>> discover=OfficialClient.Candidates;
     Installer cache=Installer.ForUser();
+    Func<string,CancellationToken,Lobby> preflight=(root,token)=>Lobby.Find(root,null,token);
     Installer.Transfer download=Installer.Download;
     Func<bool> probe=Inspection.Website;
     CancellationTokenSource scanToken;
@@ -90,7 +91,7 @@ internal sealed class Assistant : Form
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         TextAt("DESERT31    /    组件检查",48,17,430,25,14,gold,true);
         TextAt("死亡沙漠  ·  变异战",46,40,471,45,29,light,true);
-        var version=TextAt("1 名玩家  +  15 名人机     /     1.4 RC1",399,45,276,32,14,faint,false);
+        var version=TextAt("1 名玩家  +  15 名人机     /     1.4 RC2",399,45,276,32,14,faint,false);
         version.TextAlign=ContentAlignment.MiddleRight;
         string[] names={"运行环境","官方微端","官方安装包","本机组件","启动状态","4399 官网","V26 组件","人机策略"};
         int[] rowOrder={0,2,3,4,5,1,6,7};
@@ -114,7 +115,7 @@ internal sealed class Assistant : Form
         Link("安装指南",313,OfficialClient.Guide);
         Link("地图资料",457,OfficialClient.Map);
         Link("官方客服",600,OfficialClient.Help);
-        TextAt("微端只负责官方组件。V26 本地战斗组件和资源需另备，未包含在本程序中。",29,572,646,27,13,faint,false);
+        TextAt("程序内置 U4200 权重。官方微端无法提供 V26 本地房间和配套游戏资源。",29,572,646,27,13,faint,false);
         ResetRows();
         SetMode(Mode.Busy);
         poll.Tick+=delegate{Watch();};
@@ -142,7 +143,7 @@ internal sealed class Assistant : Form
     {
         Row(0,"可用",Inspection.EnvironmentInfo(),green);
         Row(1,"检查中","查找启动器并核对 Windows 签名与发布者",gold);
-        Row(2,"待检查","缺少微端时会自动从 4399 下载安装包",faint);
+        Row(2,"待检查","先检查 V26，再按需从 4399 下载微端",faint);
         Row(3,"待检查","检查官方微端的安装内容和战斗文件",faint);
         Row(4,"待检查","检测同一安装目录下运行的程序",faint);
         Row(5,"检查中","测试官网连接，不影响其他项目",gold);
@@ -223,8 +224,13 @@ internal sealed class Assistant : Form
         package=path;
         Missing();
         Row(2,"已核验","13.2 MiB    ·    SHA-256、签名和发布者均匹配",green);
-        SetState("安装包已准备好","安装后请在微端更新战斗组件。还需另有 V26 本地组件，仅安装官方微端无法开本地 AI 房。",true);
+        SetState("安装包已准备好","按官方向导安装和更新，退出微端后点「重新自检」。安装程序无法补充 V26 房间。",true);
         SetMode(Mode.Install);
+    }
+    void ModelStatus()
+    {
+        if(modelVerified)Row(7,"已核验","内置 U4200 推理自检通过，尚未接入房间",green);
+        else Row(7,"未接入","微端不提供 V26 本地战斗模块",faint);
     }
     void ShowClient(Observations live)
     {
@@ -235,11 +241,11 @@ internal sealed class Assistant : Form
             "微端文件"+(live.Lobby?"已发现":"未识别")+"    /    战斗"+(live.Battle?"已发现":"未识别")+"    ·    完整性由微端检查",seen?green:gold);
         if(lobby==null || lobby.Root==null){
             Row(6,"未发现","选择 V26 里的 2016组件 文件夹或其上级目录",gold);
-            Row(7,"待检测","微端不提供 V26 本地战斗模块",faint);
+            ModelStatus();
         }else if(lobby.Ready){
             Row(6,"已识别","V26 本地房间    ·    "+lobby.BattleVersion+" 战斗组件已核验",green);
             Row(7,lobby.MissingModel?"待补齐":"可用",
-                lobby.Enhanced?(lobby.MissingModel?"已验证随包权重，点击主按钮补齐":"U4200    ·    15 席推理自检通过"):"大厅内置人机    ·    此版本未接入 U4200",lobby.MissingModel?gold:green);
+                lobby.Enhanced?(lobby.MissingModel?"已核验内置权重，点击主按钮补齐":"U4200    ·    15 席推理自检通过"):"大厅内置人机    ·    此版本未接入 U4200",lobby.MissingModel?gold:green);
         }else{
             Row(6,"未就绪","V26 或战斗组件未通过检查",gold);
             Row(7,"待检测","暂时无法确认房间使用的策略",faint);
@@ -275,7 +281,7 @@ internal sealed class Assistant : Form
     }
     void PickLobby()
     {
-        if(working || client==null)return;
+        if(working)return;
         poll.Stop();
         using(var dlg=new FolderBrowserDialog{Description="选择 V26 五地图或全资源目录，也可以直接选择 2016组件。",
             ShowNewFolderButton=false}){
@@ -284,7 +290,7 @@ internal sealed class Assistant : Form
                 Scan(client);return;
             }
         }
-        poll.Start();
+        if(client!=null || package!=null)poll.Start();
     }
 
     async Task CheckLobby(string path,CancellationToken token)
@@ -371,15 +377,51 @@ internal sealed class Assistant : Form
             }
         });
         try{
+#if EMBED_MODEL
+            if(!modelVerified){
+                try{
+                    await Task.Run(()=>Lobby.ExerciseModel(null),token);
+                    if(closing)return;
+                    modelVerified=true;
+                }
+                catch(OperationCanceledException){throw;}
+                catch(Exception){
+                    if(closing)return;
+                    Row(7,"未通过","内置模型读取失败",gold);
+                    Fail("内置权重校验失败","请从本项目发布页重新下载完整的 EXE。");
+                    return;
+                }
+            }
+#endif
+            Lobby local=null;
             var result=await Task.Run(()=>{
                 IEnumerable<string> paths=selected==null?(IEnumerable<string>)discover():new[]{selected};
                 return Inspection.Scan(paths,cache,download,
-                    (s,n)=>updates.Report(Tuple.Create(s,n)),token);
+                    (s,n)=>updates.Report(Tuple.Create(s,n)),token,()=>{
+                        // The official installer does not provide a local room.
+                        // Do not download it on a machine missing both components.
+                        local=preflight(chosenRoot,token);
+                        return local.NeedsBattle;
+                    });
             });
             token.ThrowIfCancellationRequested();
             if(closing)return;
             progress.Width=0;
+            if(result.Client==null && result.Package==null){
+                Missing();
+                Row(2,"未下载","微端不能补齐 V26，先选择已有的本地房间",gold);
+                Row(6,"未就绪","需要 V26 本地房间和配套资源",gold);
+                ModelStatus();
+                SetMode(Mode.Pick);
+                SetState("未找到可用的 V26 本地房间",local.Error??
+                    "目前只能配装。若已安装 V26，请选「2016组件」目录。仅安装官方微端仍无法开局。",false);
+                return;
+            }
             fileStamp=new FileStamp(result.Client??result.Package);
+            if(local!=null){
+                Row(6,"已识别","已找到 V26，待核对官方战斗组件",green);
+                Row(7,"待接入",local.Label,faint);
+            }
             if(result.Client!=null){
                 client=result.Client;
                 await CheckLobby(client,token);
@@ -594,11 +636,17 @@ internal sealed class Assistant : Form
         cache=sandbox;
         probe=()=>false;
         discover=()=>new List<string>();
+        chosenRoot=AppDomain.CurrentDomain.BaseDirectory;
         int downloads=0;
         download=(stage,report,token)=>{
             Interlocked.Increment(ref downloads);
             Installer.Download(stage,report,token);
         };
+        Scan(null);Pump();
+        Checks.Assert(mode==Mode.Pick && downloads==0 && client==null && package==null && !CanPlay,
+            "no client or room: no installer download, no false play state");
+        preflight=(root,token)=>new Lobby{Root=root,NeedsBattle=true,Enhanced=true};
+        chosenRoot=null;
         Scan(null);Pump();
         Checks.Assert(mode==Mode.Install && downloads==0 && marks[5].Text=="未确认",
             "hidden UI uses verified cache despite failed optional website probe");

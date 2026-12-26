@@ -162,7 +162,7 @@ internal static class Checks
     }
     static void GearTests()
     {
-        var counts=new int[4];
+        var counts=new int[Weapon.Slots.Length];
         var g=new Gear();
         foreach(Weapon w in Weapon.All){
             string[] before=g.Encode().Split(',');
@@ -175,19 +175,46 @@ internal static class Checks
             var list=Weapon.Search(w.Code,w.Slot);
             if(!list.Contains(w))throw new Exception("code missing "+w.Code);
         }
-        Assert(counts[0]==146 && counts[1]==39 && counts[2]==40 && counts[3]==20,"all 245 slot destinations and search codes");
+        Assert(counts[0]==146 && counts[1]==39 && counts[2]==40 && counts[3]==19 && counts[4]==1 && counts[5]==0,"all 245 slot destinations and search codes");
         Assert(Weapon.Search("ＡＫ－４７",-1)[0].Code=="ak47" && Weapon.Search("黄金 AK",-1)[0].Code=="ak47_g" &&
                Weapon.Search("AWM 黄金",-1)[0].Code=="awm_g" && Weapon.Search("白银M4",-1)[0].Code=="m4a1_y" &&
                Weapon.Search("hjawm",-1)[0].Code=="awm_g" && Weapon.Search("尼尔",2).Count>0,
                "mixed Chinese, full width, initials and partial matches");
         Assert(Weapon.Search("ak47",2).Count==0 && Weapon.Search("手雷",1).Count==0 &&
             Weapon.Search("匕首",0).Count==0,"slot filter is strict");
+        Assert(Weapon.Search("投掷物",-1).Count==20 && Weapon.Search("闪光",Weapon.Grenade).Count==0 &&
+               Weapon.Search("手雷",Weapon.Flash).Count==0,"throwables have distinct filters");
+        var item=new Gear();
+        item.Equip(Weapon.Index["highgrenade_g"]);
+        item.Equip(Weapon.Index["highgrenade_y"]);
+        item.Equip(Weapon.Index["flashgrenade"]);
+        var smoke=new Weapon("test_smoke|测试用烟雾弹|8|2016");
+        item.Equip(smoke);
+        Assert(item.At(Weapon.Smoke)==smoke && item.At(Weapon.Grenade).Code=="highgrenade_y" &&
+            item.At(Weapon.Flash).Code=="flashgrenade","synthetic smoke, one grenade and one flash, no stacked skins");
+        item.Remove(Weapon.Smoke);
+        var saved=Gear.Parse(item.Encode());
+        saved.Remove(Weapon.Grenade);
+        Assert(saved.At(Weapon.Flash).Code=="flashgrenade" && saved.At(Weapon.Grenade)==null,"flash survives removing grenade");
+        string legacy="5,20,2004,ar15,usp45,dagger,grenade,ak47,deagle,-,-,-,-,-,-,-,-,-,-,-,-,-,-,ak47_g,deagle,laser_sword,flashgrenade";
+        var migrated=Gear.Parse(legacy);
+        Assert(migrated.Encode().Split(',').Length==39 && migrated.Bag==5 && migrated.Person==19 && migrated.Variant==3 &&
+            migrated.At(Weapon.Grenade)==null && migrated.At(Weapon.Flash).Code=="flashgrenade","old flash moves to dedicated slot");
+        migrated.Bag=0;
+        Assert(migrated.At(Weapon.Grenade).Code=="grenade" && migrated.At(Weapon.Flash)==null,"old grenade remains, no default flash added");
+        migrated.Bag=4;
+        for(int i=0;i<Weapon.Slots.Length;++i)Assert(migrated.At(i)==null,"empty bag preserved slot "+i);
         string encoded=new Gear().Encode();
+        foreach(string bad in new[]{"highgrenade_g","grenade","grenade_ice","smoke","dagger"})
+            Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("flashgrenade",bad)),"reject in flash slot "+bad);
+        Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("flashgrenade,-","flashgrenade,flashgrenade")),"reject duplicate flash");
+        Reject<InvalidDataException>(()=>Gear.Parse(encoded.Substring(0,encoded.LastIndexOf(','))),"reject truncated bag");
+        Reject<InvalidDataException>(()=>Gear.Parse(legacy.Replace("flashgrenade","deagle")),"legacy wrong class");
         foreach(string wrong in new[]{"dagger","deagle","flashgrenade","unknown"})
             Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("ar15",wrong)),"reject invalid primary "+wrong);
         Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("dagger","ak47")),"reject rifle in melee slot");
         Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("usp45","grenade")),"reject grenade in sidearm slot");
-        Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace("grenade","dagger")),"reject knife in thrown slot");
+        Reject<InvalidDataException>(()=>Gear.Parse(encoded.Replace(",grenade,",",dagger,")),"reject knife in thrown slot");
     }
 
     static void WeightTest(string model)
@@ -199,7 +226,13 @@ internal static class Checks
         string target=Path.Combine(temp,"weight-test.dgr");
         try{
             Reject<InvalidDataException>(()=>Lobby.AddMissingModel(typeof(Checks).Assembly.Location,target),"reject unrelated model data");
+#if EMBED_MODEL
+            Lobby.ExerciseModel(null);
+            Lobby.AddMissingModel(null,target);
+            Assert(true,"embedded model verified and restored without a sidecar");
+#else
             Lobby.AddMissingModel(model,target);
+#endif
             Lobby.ExerciseModel(target);
             Assert(true,"missing model recovery verified in isolated test directory");
             Reject<IOException>(()=>Lobby.AddMissingModel(model,target),"existing model cannot be overwritten");
@@ -213,12 +246,17 @@ internal static class Checks
             if(args.Length==2 && args[0]=="--model"){WeightTest(args[1]);return 0;}
             if(args.Length==3 && args[0]=="--lobby"){
                 OfficialClient.CheckOrOpen(args[2],false,false);
+                var preflight=Lobby.Find(args[1],null,CancellationToken.None);
+                Assert(preflight.NeedsBattle && !preflight.Ready,"V26 found before official installation, play still blocked");
                 var room=Lobby.Inspect(args[1],args[2],true,CancellationToken.None);
                 Assert(room.Ready,"complete verified user-supplied room and compatible battle component");
                 string path=Path.Combine(Path.GetTempPath(),"v26-bags-"+Guid.NewGuid().ToString("N")+".txt");
                 try{using(var form=new Hall(true,path))form.ExerciseLobby(args[1],args[2]);}
                 finally{if(File.Exists(path))File.Delete(path);}
-                Console.WriteLine(room.Run(args[2],"5,20,2004,ar15,usp45,dagger,grenade,ak47,deagle,-,-,-,-,-,-,-,-,-,-,-,-,-,-,ak47_g,deagle,laser_sword,flashgrenade","audit"));
+                var audit=new Gear{Bag=5,Person=19,Variant=3};
+                foreach(string code in new[]{"ak47_g","deagle","laser_sword","highgrenade_g","flashgrenade"})
+                    audit.Equip(Weapon.Index[code]);
+                Console.WriteLine(room.Run(args[2],audit.Encode(),"audit"));
                 Console.WriteLine("enhanced="+room.Enhanced+" missingModel="+room.MissingModel+" client="+room.BattleVersion);
                 return 0;
             }

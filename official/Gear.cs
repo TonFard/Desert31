@@ -9,8 +9,9 @@ using System.Text.RegularExpressions;
 
 internal sealed class Weapon
 {
-    internal static readonly string[] Kinds={"近战","步枪","狙击枪","冲锋枪","机枪","霰弹枪","手枪","手雷","","闪光弹"};
-    internal static readonly string[] Slots={"主武器","副武器","近身武器","投掷物"};
+    internal static readonly string[] Kinds={"近战","步枪","狙击枪","冲锋枪","机枪","霰弹枪","手枪","手雷","烟雾弹","闪光弹"};
+    internal const int Grenade=3, Flash=4, Smoke=5;
+    internal static readonly string[] Slots={"主武器","副武器","近身武器","手雷","闪光弹","烟雾弹"};
     internal readonly string Name, Code, Kind, Year;
     internal readonly int Slot;
     readonly string nameKey, codeKey, initials, words;
@@ -51,14 +52,14 @@ internal sealed class Weapon
         }
         return b.ToString();
     }
-    Weapon(string line)
+    internal Weapon(string line)
     {
         var f=line.Split('|');Code=f[0];Name=f[1];Year=f[3];
         int type=Int32.Parse(f[2]);
-        if(!Regex.IsMatch(Code,"^[a-zA-Z0-9_]+$") || type<0 || type>=Kinds.Length || type==8 ||
+        if(!Regex.IsMatch(Code,"^[a-zA-Z0-9_]+$") || type<0 || type>=Kinds.Length ||
             (Year!="2014" && Year!="2015" && Year!="2016"))throw new InvalidDataException("武器表错误");
         Kind=Kinds[type];
-        Slot=type==0?2:type<=5?0:type==6?1:3;
+        Slot=type==0?2:type<=5?0:type==6?1:type==7?Grenade:type==9?Flash:Smoke;
         nameKey=Norm(Name);
         codeKey=Norm(Code);
         initials=Initials(nameKey);
@@ -69,7 +70,7 @@ internal sealed class Weapon
         if(type==0)extra+=" 刀 近身 近战";
         if(type==5)extra+=" 喷子 散弹";
         if(type==6)extra+=" 副枪";
-        if(Slot==3)extra+=" 投掷";
+        if(Slot>=Grenade)extra+=" 投掷物";
         words=Norm(Kind+Slots[Slot]+extra);
     }
     static bool Ordered(string word,string query)
@@ -114,10 +115,13 @@ internal sealed class Gear
     internal static readonly string[] People="比伯 劳伦 莱利 盖兹 哈珀 泰勒 爱丽丝 安琪儿 西娅 辛蒂 赤魔 鬼雾 贝拉 唐娜 杰森 飞虎 秦月 洛英 瑞秋 尤娜".Split(' ');
     internal static readonly string[] Variants="疾风体 魅影 咆哮体 缠绕体 铁甲体".Split(' ');
     internal int Bag,Person=1,Variant;
-    readonly Weapon[,] sets=new Weapon[6,4];
-    internal Gear()
+    internal const int BagCount=6;
+    readonly Weapon[,] sets=new Weapon[BagCount,Weapon.Slots.Length];
+    internal Gear() : this(true) {}
+    Gear(bool initial)
     {
-        foreach(string code in new[]{"ar15","usp45","dagger","grenade"})Equip(Weapon.Index[code]);
+        if(initial)foreach(string code in new[]{"ar15","usp45","dagger","grenade","flashgrenade"})
+            Equip(Weapon.Index[code]);
     }
     internal Weapon At(int slot){return sets[Bag,slot];}
     internal void Equip(Weapon w){ sets[Bag,w.Slot]=w; }
@@ -131,22 +135,30 @@ internal sealed class Gear
     internal static Gear Parse(string s)
     {
         var a=s.Split(',');
-        if(a.Length!=27)throw new InvalidDataException("背包数据不完整。");
+        // RC1 used one combined throwable column. Reclassify it even when only a flash was saved.
+        int width=a.Length==3+BagCount*4?4:Weapon.Slots.Length;
+        if(a.Length!=3+BagCount*width)throw new InvalidDataException("背包数据不完整。");
         int b=Int32.Parse(a[0]),h=Int32.Parse(a[1]),m=Int32.Parse(a[2]);
-        if(b<0 || b>=6 || h<1 || h>20 || m<2001 || m>2005)throw new InvalidDataException("角色或背包编号错误。");
-        var g=new Gear{Bag=b,Person=h-1,Variant=m-2001};
-        for(int i=0;i<24;i++){
-            Weapon w=null;
-            if(a[i+3]!="-" && (!Weapon.Index.TryGetValue(a[i+3],out w) || w.Slot!=i%4))
-                throw new InvalidDataException("武器位置与战斗分类不匹配。");
-            g.sets[i/4,i%4]=w;
+        if(b<0 || b>=BagCount || h<1 || h>20 || m<2001 || m>2005)throw new InvalidDataException("角色或背包编号错误。");
+        var g=new Gear(false){Bag=b,Person=h-1,Variant=m-2001};
+        for(int i=0;i<BagCount*width;i++){
+            string code=a[i+3];
+            if(code=="-")continue;
+            int column=i%width;
+            Weapon w;
+            if(!Weapon.Index.TryGetValue(code,out w) ||
+               (width==4?Math.Min(w.Slot,Weapon.Grenade):w.Slot)!=column)
+                throw new InvalidDataException("武器位置与战斗分类不匹配，投掷物每类只能带一件。");
+            g.sets[i/width,w.Slot]=w;
         }
         return g;
     }
     internal static string FilePath { get {return Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Desert31-U4200-Test","bags-2016.txt");} }
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Desert31-U4200-Test","bags-2016-v2.txt");} }
     internal static Gear Read(string path)
     {
+        if(path==FilePath && !File.Exists(path))
+            path=Path.Combine(Path.GetDirectoryName(path),"bags-2016.txt");
         var f=new FileInfo(path);
         if(!f.Exists)return new Gear();
         if((f.Attributes&FileAttributes.ReparsePoint)!=0 || f.Length>4096)throw new InvalidDataException();
