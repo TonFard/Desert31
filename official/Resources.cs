@@ -343,6 +343,117 @@ internal sealed class Resources
         return r;
     }
 
+    // 无界面自检：只核对资源索引和组件，不联网、不改文件。
+    // 发布版没有 --check 的内部测试，用它单独证明内嵌索引在真程序里能读出来。
+    // 返回 0 完整，1 有缺项（打印明细），2 索引读不出，3 组件不可用。
+    // root 为 null 时走自动发现（和界面上的逻辑一致）。
+    internal static int Diagnose(string root)
+    {
+        // 输出走控制台代码页。Start-Process 把 stdout 重定向到文件时，
+        // 文件里是 GBK/OEM 字节，读取要按 Console.OutputEncoding 解码。
+        List<Item> items;
+        try { items = LoadBest(); }
+        catch (Exception ex)
+        {
+            Console.WriteLine("索引读取失败：" + ex.Message);
+            return 2;
+        }
+        Console.WriteLine("索引条目: " + items.Count);
+        int withUrl = 0;
+        foreach (var it in items) if (!string.IsNullOrEmpty(it.Url)) withUrl++;
+        Console.WriteLine("带官方地址: " + withUrl);
+
+        var rep = Inspect(root, items);
+        if (rep == null) return 3;
+        return Describe(rep);
+    }
+
+    // 无界面补齐：只补缺失和损坏的，逐项校验 SHA-256，已有文件不动。
+    // 返回 0 补完并复查通过，1 仍有失败或无法补齐，2 索引读不出，3 组件不可用。
+    internal static int Repair(string root)
+    {
+        List<Item> items;
+        try { items = LoadBest(); }
+        catch (Exception ex)
+        {
+            Console.WriteLine("索引读取失败：" + ex.Message);
+            return 2;
+        }
+        Console.WriteLine("索引条目: " + items.Count);
+
+        var rep = Inspect(root, items);
+        if (rep == null) return 3;
+        if (rep.Complete)
+        {
+            Console.WriteLine("资源完整，无需补齐");
+            return 0;
+        }
+        Console.WriteLine("需要补齐 " + (rep.Missing + rep.Wrong) + " 项，约 " +
+                          ((rep.NeedBytes + 1048575) / 1048576) + " MB");
+
+        var fixedRep = Download(rootOfLast, rep.Faults, CancellationToken.None,
+            (n, all, got, need) =>
+            {
+                if (n % 25 == 0 || n == all)
+                    Console.WriteLine("  " + n + " / " + all + "   " +
+                                      (got / 1048576) + " MB");
+            });
+
+        Console.WriteLine("补齐: 成功 " + fixedRep.Fixed + "  失败 " + fixedRep.Failed);
+        foreach (var f in fixedRep.Faults)
+        {
+            if (f.Error == null) continue;
+            Console.WriteLine("  " + f.Path + "  " + f.Error);
+        }
+
+        // 复查：重新读一遍，确认落到盘上的字节真对。
+        var again = Inspect(root, items);
+        if (again == null) return 3;
+        if (again.Complete)
+        {
+            Console.WriteLine("复查通过：" + again.Present + " / " + again.Total);
+            return 0;
+        }
+        Console.WriteLine("复查仍有 " + (again.Missing + again.Wrong) + " 项未通过");
+        return 1;
+    }
+
+    static string rootOfLast;
+
+    static Report Inspect(string root, List<Item> items)
+    {
+        var room = Lobby.Find(root, null, CancellationToken.None, false);
+        if (room.Root == null)
+        {
+            Console.WriteLine("找不到房间组件：" +
+                              (room.Error ?? "所选目录里没有「清单.sha256」。"));
+            return null;
+        }
+        Console.WriteLine("组件目录: " + room.Root);
+        rootOfLast = room.Root;
+        return Check(room.Root, items, CancellationToken.None);
+    }
+
+    static int Describe(Report rep)
+    {
+        Console.WriteLine("通过 " + rep.Present + "  缺失 " + rep.Missing +
+                          "  损坏 " + rep.Wrong + "  合计 " + rep.Total);
+        if (rep.Complete)
+        {
+            Console.WriteLine("资源完整");
+            return 0;
+        }
+        Console.WriteLine("需要补齐 " + (rep.Missing + rep.Wrong) + " 项，约 " +
+                          ((rep.NeedBytes + 1048575) / 1048576) + " MB");
+        int shown = 0;
+        foreach (var f in rep.Faults)
+        {
+            if (shown++ >= 20) { Console.WriteLine("  …"); break; }
+            Console.WriteLine("  " + (string.IsNullOrEmpty(f.Url) ? "无地址  " : "可下载  ") + f.Path);
+        }
+        return 1;
+    }
+
     // 同步下载 + 异步让出：HttpWebRequest 在 .NET 4.0 下最稳，
     // 而且能自己控制 Host 头，HttpClient 反而做不到「连 IP、报官方域名」。
     static async Task Fetch(string root, Item it, int index, CancellationToken token)
