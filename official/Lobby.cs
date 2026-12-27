@@ -114,6 +114,20 @@ internal sealed class Lobby
             return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
     }
 
+    // 资源索引用的是相对路径，格式校验独立出来，下载器复用。
+    internal static bool SafeRelative(string relative)
+    {
+        if(string.IsNullOrEmpty(relative))return false;
+        if(relative.IndexOf('\\')>=0 || relative.StartsWith("/"))return false;
+        foreach(string part in relative.Split('/'))
+        {
+            if(part.Length==0 || part=="." || part==".." || part.Trim()!=part ||
+               part.EndsWith(".") || part.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
+                return false;
+        }
+        return true;
+    }
+
     internal static string Resolve(string root,string relative)
     {
         if(!OfficialClient.LocalPath(root) || !Directory.Exists(root) ||

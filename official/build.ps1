@@ -14,9 +14,16 @@ try {
     $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $null=New-Item -ItemType Directory -Force -Path 'bin'
     $src=if(Test-Path -LiteralPath '.\src\RoomPolicy.cs'){'.\src'}else{'..\src'}
-    $sources=@('OfficialClient.cs','Installer.cs','Inspection.cs','Lobby.cs','Gear.cs','Hall.cs','Assistant.cs','Start.cs',(Join-Path $src 'DesertActors.cs'),(Join-Path $src 'RoomPolicy.cs'))
+    $sources=@('OfficialClient.cs','Installer.cs','Inspection.cs','Lobby.cs','Resources.cs','Gear.cs','Hall.cs','Assistant.cs','Start.cs',(Join-Path $src 'DesertActors.cs'),(Join-Path $src 'RoomPolicy.cs'))
     $content=@('/resource:Armory.txt,Armory.txt','/resource:Rules.txt,Rules.txt','/resource:RoomAdapter.py,RoomAdapter.py')
     $content+=@('/resource:玩家说明.txt,PlayerGuide.txt','/resource:LICENSE,LICENSE')
+    # res_index.jsonl 内嵌进 exe：2650 个战斗 bundle 的 SHA-256，其中 2644 个带官方 CDN 地址。
+    # 由 work/build_res_index.py 从 V26 的「清单.sha256」+「verified.jsonl」生成。
+    if (Test-Path -LiteralPath 'res_index.jsonl') {
+        $content += '/resource:res_index.jsonl,res_index.jsonl'
+    } else {
+        Write-Warning '缺 res_index.jsonl，资源检查功能会在运行时报告「程序内没有资源索引」。'
+    }
     if ($Model) {
         $content+=@('/define:EMBED_MODEL',('/resource:'+$weight.FullName+',desert31.fp16.dgr'))
     }

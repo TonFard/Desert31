@@ -178,6 +178,84 @@ internal static class Checks
         }
         finally{File.Delete(list);File.Delete(entry);}
     }
+    // 资源下载器：只测纯本地的部分（解析、路径校验、完整性比对）。
+    // 真下载由联网测试单独跑，这里不碰网络，也不碰玩家机器上的房间组件。
+    static void ResourceTests()
+    {
+        // 1) 内嵌索引能被解析，且条目数与 2016组件 的清单一致
+        var items=Resources.LoadBest();
+        Assert(items.Count>2000,"embedded resource index parsed, entries="+items.Count);
+        int withUrl=0;
+        foreach(var it in items)if(!string.IsNullOrEmpty(it.Url))withUrl++;
+        Assert(withUrl>2000,"resource index carries official URLs, withUrl="+withUrl);
+        bool wellFormed=true;
+        foreach(var it in items)
+            if(string.IsNullOrEmpty(it.Path)||it.Sha==null||it.Sha.Length!=64)wellFormed=false;
+        Assert(wellFormed,"every entry has path and 64-char SHA-256");
+        bool battleOnly=true;
+        foreach(var it in items)
+            if(!it.Path.StartsWith("resources/battle/"))battleOnly=false;
+        Assert(battleOnly,"index only covers resources/battle");
+
+        // 2) 路径穿越必须被拦住
+        foreach(string bad in new[]{"../escape","resources/../../x","/abs","resources//x",
+            "resources/","a\\b","resources/./x","resources/x.",""})
+            Assert(!Lobby.SafeRelative(bad),"reject unsafe relative path: "+bad);
+        Assert(Lobby.SafeRelative("resources/battle/abc.bundle"),"accept normal relative path");
+
+        // 3) 目录沙箱：空目录全部报缺，写对的文件报通过，篡改的文件报损坏
+        string root=Path.Combine(Path.GetTempPath(),"D31-res-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try{
+            var sample=new List<Resources.Item>();
+            foreach(var it in items){
+                if(sample.Count>=3)break;
+                sample.Add(new Resources.Item{Path=it.Path,Sha=it.Sha,Url=it.Url,Size=it.Size});
+            }
+            var empty=Resources.Check(root,sample,CancellationToken.None);
+            Assert(empty.Missing==3 && empty.Present==0,"empty folder reports all missing");
+            Assert(!empty.Complete,"incomplete report is not Complete");
+
+            string one=sample[0].Path;
+            string full=Resources.Resolve(root,one);
+            Directory.CreateDirectory(Path.GetDirectoryName(full));
+            File.WriteAllBytes(full,new byte[]{1,2,3});
+
+            var good=new Resources.Item{Path=one,Sha=Hash(full),Url=sample[0].Url,Size=3};
+            var one2=new List<Resources.Item>{good};
+            var ok=Resources.Check(root,one2,CancellationToken.None);
+            Assert(ok.Present==1 && ok.Missing==0 && ok.Wrong==0 && ok.Complete,"matching hash counts as present");
+
+            File.WriteAllBytes(full,new byte[]{9,9,9});
+            var bad2=Resources.Check(root,one2,CancellationToken.None);
+            Assert(bad2.Wrong==1 && bad2.Present==0,"tampered file reported as wrong");
+        }
+        finally{try{Directory.Delete(root,true);}catch(IOException){}}
+
+        // 4) 无 URL 的条目不能静默当成功：要计入 Failed 并带上原因。
+        //    注意不能抛异常中断整批 —— 一个坏项不该拖垮其余两千多个。
+        string root2=Path.Combine(Path.GetTempPath(),"D31-res2-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root2);
+        try{
+            var noUrl=new Resources.Item{Path="resources/battle/x.bundle",
+                Sha=new string('0',64),Url="",Size=1};
+            var rep=Resources.Download(root2,new List<Resources.Item>{noUrl},
+                CancellationToken.None,null);
+            Assert(rep.Failed==1 && rep.Fixed==0,"entry without url counted as failed");
+            Assert(rep.Faults.Count==1 && rep.Faults[0].Error!=null &&
+                !File.Exists(Path.Combine(root2,"resources","battle","x.bundle")),
+                "entry without url leaves no file and reports why");
+        }
+        finally{try{Directory.Delete(root2,true);}catch(IOException){}}
+    }
+
+    static string Hash(string path)
+    {
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+        using(var f=File.OpenRead(path))
+            return BitConverter.ToString(sha.ComputeHash(f)).Replace("-","").ToLowerInvariant();
+    }
+
     static void GearTests()
     {
         var counts=new int[Weapon.Slots.Length];
@@ -309,6 +387,7 @@ internal static class Checks
             Sandbox(FailureTests);
             Sandbox(ClientTests);
             Sandbox(LobbyTests);
+            ResourceTests();
             GearTests();
             return 0;
         }

@@ -12,7 +12,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("Desert31 · 死亡沙漠")]
 [assembly: AssemblyDescription("配装仓库、本地人机与官方微端助手。")]
 [assembly: AssemblyCompany("Desert31 contributors")]
-[assembly: AssemblyVersion("1.4.0.3")]
+[assembly: AssemblyVersion("1.4.1.0")]
 
 internal sealed class Assistant : Form
 {
@@ -20,6 +20,11 @@ internal sealed class Assistant : Form
         light=Color.FromArgb(242,246,247), faint=Color.FromArgb(177,195,211),
         green=Color.FromArgb(114,225,193),gold=Color.FromArgb(255,193,102);
     readonly Label[] marks=new Label[8], lines=new Label[8];
+    // 资源完整性单独一行，和顶部 8 行分开排（见构造函数里 525 那一行）。
+    Label resMark, resLine;
+    Button resBtn;
+    Resources.Report pending;
+    bool resBusy;
     readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer{Interval=3000};
     Label status,info;
     Button action,select,rescan;
@@ -110,12 +115,17 @@ internal sealed class Assistant : Form
         chooseLobby=Btn("选择组件",431,434,129,51,false,PickLobby);
         rescan=Btn("重新自检",572,434,104,51,false,()=>Scan(client));
         TextAt("本地 AI 需要房间组件和官方战斗组件。官方在线使用你自己的账号和装备。",29,491,645,32,14,light,false);
+        // 资源完整性：替换掉原来那行「AI 权重已内置…」的静态提示，
+        // 改为可点击的检查/补齐入口。1.4.0 起助手能按清单补齐缺失的战斗资源。
+        TextAt("游戏资源",47,525,107,30,15,light,true);
+        resMark=TextAt("待检查",155,525,78,30,14,faint,true);
+        resLine=TextAt("按清单核对 2016组件 里的战斗资源",233,525,300,30,14,faint,false);
+        resBtn=Btn("检查资源",539,521,135,32,false,CheckResources);
         Link("4399 官网",29,OfficialClient.Home);
         Link("微端直下",174,OfficialClient.Download);
         Link("安装指南",313,OfficialClient.Guide);
         Link("地图资料",457,OfficialClient.Map);
         Link("官方客服",600,OfficialClient.Help);
-        TextAt("AI 权重已内置。官方微端不会安装本地房间组件。仅在官方窗口登录。",29,572,646,27,13,faint,false);
         ResetRows();
         SetMode(Mode.Busy);
         poll.Tick+=delegate{Watch();};
@@ -167,16 +177,20 @@ internal sealed class Assistant : Form
     }
     void SetMode(Mode next)
     {
+        // 资源检查/补齐期间，轮询和三秒自检会反复调用 SetMode，
+        // 不能让它把资源页面的按钮和提示冲掉。
+        if(resBusy && next!=Mode.StopCheck && next!=Mode.Busy)return;
         mode=next;
         select.Enabled=rescan.Enabled=next!=Mode.Busy && next!=Mode.Stop && next!=Mode.StopCheck;
         chooseLobby.Enabled=select.Enabled;
+        if(resBtn!=null)resBtn.Enabled=!resBusy && lobby!=null && lobby.Root!=null;
         action.Enabled=next!=Mode.Busy && next!=Mode.Observe && next!=Mode.Waiting;
         switch(next){
             case Mode.Play: action.Text=lobby!=null&&lobby.MissingModel?"补权重并进入本地大厅":"进入本地大厅";break;
             case Mode.Online: action.Text="启动官方微端";break;
             case Mode.StopCheck: action.Text="取消校验";break;
             case Mode.Stop: action.Text="取消下载";break;
-            case Mode.Retry: action.Text="重新检查并准备";break;
+            case Mode.Retry: action.Text="重新检查并准备";action.Tag=null;break;
             case Mode.Install: action.Text="安装并启动官方微端";break;
             case Mode.Launch: action.Text="打开官方微端更新";break;
             case Mode.Waiting: action.Text="等待安装完成…";break;
@@ -318,6 +332,16 @@ internal sealed class Assistant : Form
 #if !TEST
         if(chosenRoot!=null)lobby.Remember();
 #endif
+        // 组件就绪后自动跑一次资源完整性检查，别让玩家点两次。
+        if(lobby.Ready)Invoke((Action)AutoCheckResources);
+    }
+
+    void AutoCheckResources()
+    {
+        if(closing || resBusy || lobby==null || !lobby.Ready)return;
+        SetRes("待检查","按清单核对 2016组件 里的战斗资源",faint);
+        resBtn.Text="检查资源";
+        CheckResources();
     }
 
     internal Func<string> Selection=()=>new Gear().Encode();
@@ -392,6 +416,126 @@ internal sealed class Assistant : Form
         progress.Width=0;
         SetState(title,text,false);
         SetMode(Mode.Retry);
+    }
+
+    // ---- 游戏资源检查与补齐 ----
+    //
+    // 依据是随包内嵌的 res_index.jsonl：2016组件\resources\battle 下 2650 个
+    // bundle 的 SHA-256，其中 2644 个带官方 cdn.4399ssjj.com 的下载地址。
+    // 只补缺失或校验不过的，已有文件一律不动。
+    void SetRes(string mark,string text,Color col)
+    {
+        if(resMark==null)return;
+        resMark.Text=mark;resMark.ForeColor=col;
+        if(text!=null)resLine.Text=text;
+    }
+
+    async void CheckResources()
+    {
+        if(resBusy || working || lobby==null || lobby.Root==null){
+            if(lobby==null || lobby.Root==null)
+                SetState("先选定房间组件","资源检查需要已识别的 2016组件 目录。",false);
+            return;
+        }
+        resBusy=true;poll.Stop();
+        var source=new CancellationTokenSource();
+        scanToken=source;                       // 复用取消通道，关闭窗口时能中断
+        var token=source.Token;
+        try{
+            List<Resources.Item> items;
+            try{items=Resources.LoadBest();}
+            catch(Exception ex){SetRes("无法检查",ex.Message,gold);return;}
+            SetRes("检查中","逐项核对 "+items.Count+" 个资源文件",gold);
+            SetState("正在核对游戏资源","只读取本地文件并比对 SHA-256，不会改动任何已有文件。",true);
+            progress.Width=0;
+
+            var report=await Task.Run(()=>Resources.Check(lobby.Root,items,token));
+            if(closing)return;
+            if(report.Missing==0 && report.Wrong==0){
+                pending=null;
+                SetRes("完整",report.Present+" / "+report.Total+" 全部匹配",green);
+                resBtn.Text="复查资源";
+                SetState("游戏资源完整","所有战斗资源都已通过校验，可以直接进入对局。",true);
+                SetMode(Mode.Play);
+                return;
+            }
+
+            pending=report;
+            long mb=(report.NeedBytes+1048575)/1048576;
+            int bad=report.Missing+report.Wrong;
+            SetRes("缺 "+bad,"缺 "+report.Missing+"    损坏 "+report.Wrong+"    约 "+mb+" MB",gold);
+            resBtn.Text="补齐 "+bad+" 个";
+            int noUrl=0;
+            foreach(var f in report.Faults)if(string.IsNullOrEmpty(f.Url))noUrl++;
+            SetState("有 "+bad+" 个资源需要补齐",
+                noUrl>0?("其中 "+noUrl+" 个没有官方下载地址，需要用完整包补齐，助手不会伪造。"):
+                        ("将从 4399 官方 CDN 下载约 "+mb+" MB，逐项校验 SHA-256。已有文件不会覆盖。"),false);
+            SetMode(Mode.Retry);
+            action.Text="补齐游戏资源";
+            action.Tag="resources";
+        }catch(OperationCanceledException){if(!closing)SetRes("已取消","资源检查被取消，未做任何改动",faint);}
+        catch(Exception ex){if(!closing){SetRes("检查失败",ex.Message,gold);SetState("资源检查未完成",ex.Message,false);}}
+        finally{resBusy=false;scanToken=null;source.Dispose();if(!closing)poll.Start();}
+    }
+
+    async void FixResources()
+    {
+        if(pending==null || resBusy)return;
+        var fault=pending.Faults;
+        int total=fault.Count;
+        resBusy=true;poll.Stop();
+        var source=new CancellationTokenSource();
+        lobbyWork=source;                       // 复用房间取消通道
+        var token=source.Token;
+        working=true;
+        try{
+            SetMode(Mode.StopCheck);
+            SetRes("下载中","准备从官方 CDN 补齐 "+total+" 个文件",gold);
+            SetState("正在补齐游戏资源","可以随时取消。已下好的部分会保留，下次继续。",true);
+            progress.Width=0;
+
+            var last=new DateTime();
+            var report=await Task.Run(()=>Resources.Download(lobby.Root,fault,token,
+                (n,all,got,need)=>{
+                    if((DateTime.UtcNow-last).TotalMilliseconds<120 && n<all)return;
+                    last=DateTime.UtcNow;
+                    int pct=need>0?(int)(got*100/need):(n*100/Math.Max(all,1));
+                    Invoke((Action)(()=>{
+                        if(closing)return;
+                        progress.Width=Math.Max(0,Math.Min(648,pct*648/100));
+                        SetRes("下载中",n+" / "+all+"     "+(got/1048576)+" / "+((need+1048575)/1048576)+" MB",green);
+                    }));
+                }));
+            if(closing)return;
+            progress.Width=648;
+            int ok=report.Fixed, bad=report.Failed;
+            pending=null;
+            if(bad==0){
+                SetRes("完整","已补齐 "+ok+" 个，全部通过 SHA-256 校验",green);
+                resBtn.Text="复查资源";
+                SetState("游戏资源已补齐","可以进入对局了。若之后官方更新了资源，重新检查即可。",true);
+                SetMode(Mode.Play);
+            }else{
+                var first=report.Faults.Count>0?report.Faults[0]:null;
+                SetRes("缺 "+bad,"已补 "+ok+"    仍失败 "+bad,gold);
+                resBtn.Text="重试补齐";
+                SetState("还有 "+bad+" 个没成功",
+                    first!=null?("首个失败："+first.Path+"    "+first.Error):"可再次点击重试，或改用完整包。",false);
+                SetMode(Mode.Retry);
+                action.Text="重试补齐";
+                action.Tag="resources";
+            }
+        }catch(OperationCanceledException){
+            if(!closing){
+                SetRes("已取消","下载已取消，已完成的文件保留",faint);
+                SetState("已取消补齐","再次点击可以继续，已完成的部分不会重下。",false);
+                SetMode(Mode.Retry);action.Text="继续补齐";action.Tag="resources";
+            }
+        }catch(Exception ex){
+            if(!closing){SetRes("补齐失败",ex.Message,gold);SetState("补齐未完成",ex.Message,false);
+                SetMode(Mode.Retry);action.Text="重试补齐";action.Tag="resources";}
+        }finally{lobbyWork=null;source.Dispose();resBusy=false;working=false;
+            if(!closing){poll.Start();progress.Width=0;}}
     }
 
     async void Scan(string selected)
@@ -524,7 +668,11 @@ internal sealed class Assistant : Form
             SetMode(Mode.Busy);action.Text="正在取消…";scanToken.Cancel();return;
         }
         if(working)return;
-        if(mode==Mode.Retry){Scan(client);return;}
+        if(mode==Mode.Retry){
+            // 主按钮在资源场景下切换成「补齐游戏资源」，别和普通重试混在一起。
+            if(action.Tag as string == "resources"){FixResources();return;}
+            Scan(client);return;
+        }
         if(mode==Mode.Play){Play();return;}
         bool install=mode==Mode.Install;
         if(install && !fileStamp.Same()){Scan(null);return;}

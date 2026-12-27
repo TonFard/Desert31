@@ -10,11 +10,12 @@ try {
     & .\bin\Checks.exe --model $weight.FullName | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Model test failed' }
     $player=Get-Item -LiteralPath '.\bin\Desert31.exe'
-    if ($player.VersionInfo.FileVersion -ne '1.4.0.3') { throw 'Unexpected version' }
+    if ($player.VersionInfo.FileVersion -ne '1.4.1.0') { throw 'Unexpected version' }
     $bundle=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($player.FullName))
     $resources=@{
         'Armory.txt'='Armory.txt'; 'Rules.txt'='Rules.txt'; 'RoomAdapter.py'='RoomAdapter.py'
         'desert31.fp16.dgr'=$weight.FullName; 'PlayerGuide.txt'='玩家说明.txt'; 'LICENSE'='LICENSE'
+        'res_index.jsonl'='res_index.jsonl'
     }
     if ($bundle.GetManifestResourceNames().Length -ne $resources.Count) { throw 'Unexpected resources' }
     foreach ($name in $resources.Keys) {
