@@ -1,5 +1,5 @@
 ﻿# SPDX-License-Identifier: MIT
-"""Local V26 lobby adapter. Only the temporary offline profile belongs to this process."""
+"""Local lobby adapter. Only the temporary offline profile belongs to this process."""
 import json
 import sys
 import tempfile
@@ -17,7 +17,7 @@ import arsenal
 CELLS = inventory.SLOTS + inventory.BOMBS
 WIDTH = len(CELLS)
 BAGS = 6
-# The editor keeps independent categories. V26 stores throwables contiguously
+# The editor keeps independent categories. The room stores throwables contiguously
 # from bom1, so a flash-only bag must still put its first throwable in bom1.
 THROWN = {7: 3, 9: 4, 8: 5}
 
@@ -63,7 +63,7 @@ def setup(lab, data):
     table = lab.save.t
     catalog = table['by_code']
     require(len(catalog) == 245 and set(arsenal.PROPS) == set(lobby_rooms.BIO_ITEMS),
-            '需要 2016 版装备和道具表')
+            '请检查装备和道具表')
     wanted = {}
     for bag in range(BAGS):
         logical = codes[WIDTH * bag:WIDTH * (bag + 1)]
@@ -83,7 +83,7 @@ def setup(lab, data):
             raw['boomCnt'] = len(inventory.BOMBS)
             db.execute('UPDATE player SET raw_json=? WHERE user_id=?', (json.dumps(raw), uid))
         inv = inventory.Inventory(db, table)
-        require(inv.player['boomCnt'] == 3 and len(inv.bags) == BAGS, '背包版本不匹配')
+        require(inv.player['boomCnt'] == 3 and len(inv.bags) == BAGS, '背包栏位不匹配')
         for sid, (bag, slot) in list(inv.positions.items()):
             inv.unequip(db, bag, sid)
         owned = arsenal.owned(db, uid)
@@ -276,7 +276,7 @@ def prepare(lab, expected):
 
 def verify_room(lab, expected):
     selected, human, mutant, weapons = expected
-    require(lab.scene == 31 and lab.mode == 6, '请确认 V26 死亡沙漠组件')
+    require(lab.scene == 31 and lab.mode == 6, '请确认死亡沙漠房间组件')
     room = lab.room
     require(room and len(room.bots) == 15 and room.current['limitNumber'] == 16,
             '房间人数校验失败')
@@ -416,17 +416,17 @@ def edge_cases(lab):
 
 
 def play(lab):
-    # The existing V26 program owns the AIR window and event loop. Supply this
+    # The existing local program owns the AIR window and event loop. Supply this
     # session's local Lab only in this interpreter, without changing any files.
     factory = armory_lab.Lab
-    require(lab.player is not None and lab.host is not None, '需要支持人机实战的 V26 组件')
+    require(lab.player is not None and lab.host is not None, '需要支持本地人机的房间组件')
     lab.notify = exchange
     try:
         armory_lab.Lab = lambda display, root: lab
         armory_lab.play(BASE / 'display', lab.save.root)
     finally:
         armory_lab.Lab = factory
-    print(lab.score or 'V26 本地大厅已关闭。')
+    print(lab.score or '本地大厅已关闭。')
 
 
 def main(op, data):
@@ -448,7 +448,7 @@ def main(op, data):
                 audit(lab, room)
                 edge_cases(lab)
             require(not lab.host.active and lab.player.proc is None, '测试不能启动对局')
-            print('V26_ROOM_OK')
+            print('ROOM_OK')
         finally:
             lab.leave()
 

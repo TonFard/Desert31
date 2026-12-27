@@ -10,10 +10,10 @@ try {
     & .\bin\Checks.exe --model $weight.FullName | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Model test failed' }
     $player=Get-Item -LiteralPath '.\bin\Desert31.exe'
-    if ($player.VersionInfo.FileVersion -ne '1.4.0.2') { throw 'Unexpected version' }
+    if ($player.VersionInfo.FileVersion -ne '1.4.0.3') { throw 'Unexpected version' }
     $bundle=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($player.FullName))
     $resources=@{
-        'Armory.txt'='Armory.txt'; 'Rules.txt'='Rules.txt'; 'V26Hall.py'='V26Hall.py'
+        'Armory.txt'='Armory.txt'; 'Rules.txt'='Rules.txt'; 'RoomAdapter.py'='RoomAdapter.py'
         'desert31.fp16.dgr'=$weight.FullName; 'PlayerGuide.txt'='玩家说明.txt'; 'LICENSE'='LICENSE'
     }
     if ($bundle.GetManifestResourceNames().Length -ne $resources.Count) { throw 'Unexpected resources' }
@@ -27,7 +27,7 @@ try {
     }
     $dist=Join-Path $PSScriptRoot ('bin\release-'+[DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff'))
     $null=New-Item -ItemType Directory -Path $dist
-    $target=Join-Path $dist 'Desert31-win-x64-v1.4.0-rc.2.exe'
+    $target=Join-Path $dist 'Desert31-win-x64.exe'
     [IO.File]::Copy($player.FullName,$target,$false)
     $test=Start-Process -FilePath $target -WorkingDirectory $dist -ArgumentList '--model-check' -WindowStyle Hidden -Wait -PassThru
     if ($test.ExitCode -ne 0) { throw 'Standalone EXE model check failed' }

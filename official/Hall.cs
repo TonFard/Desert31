@@ -23,7 +23,7 @@ internal sealed class Hall : Form
     Label status,hint,amount,selection,empty;
     Button human,mutant;
     TextBox search;
-    Button play,put,clear;
+    Button play,online,put,clear;
     ListBox list;
     int filter=-1;
     bool badSave;
@@ -72,12 +72,12 @@ internal sealed class Hall : Form
         editor=editing!=null;
         try{gear=editor?Gear.Parse(editing):Gear.Read(save);}
         catch(Exception){gear=new Gear();badSave=true;}
-        Text="Desert31    ·    V26 本地大厅    /    配装仓库    /    1.4.0 RC2   /   U4200";
+        Text="Desert31    ·    死亡沙漠    /    配装仓库";
         BackColor=bg;ForeColor=white;Font=normal;DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(1024,672);StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         Box(this,gold,24,20,4,49);
-        TextAt(this,"V26   /   本地大厅",41,14,241,25,14,gold,true);
+        TextAt(this,"DESERT31   /   本地 AI",41,14,241,25,14,gold,true);
         TextAt(this,"死亡沙漠",39,33,166,43,28,white,true);
         TextAt(this,"普通变异战      /      1 名玩家 + 15 名人机      /      5 回合",199,34,465,37,15,muted);
         Btn(this,"玩家说明",657,24,105,40,Guide);
@@ -86,7 +86,7 @@ internal sealed class Hall : Form
         desk=Box(this,bg,24,87,976,486);
         var left=Box(desk,card,0,0,299,486);
         TextAt(left,"出战背包",18,10,120,33,19,white,true);
-        TextAt(left,"2016 经典装备",161,11,122,31,14,mint).TextAlign=ContentAlignment.MiddleRight;
+        TextAt(left,"经典装备",161,11,122,31,14,mint).TextAlign=ContentAlignment.MiddleRight;
         for(int i=0;i<bags.Length;i++){
             int n=i;
             bags[i]=Btn(left,(n+1).ToString(),18+45*i,51,38,34,()=>{
@@ -112,7 +112,7 @@ internal sealed class Hall : Form
         TextAt(right,"武器仓库",18,13,129,33,19,white,true);
         amount=TextAt(right,"",503,13,141,33,15,mint,true);
         amount.TextAlign=ContentAlignment.MiddleRight;
-        TextAt(right,"全部开放    /    无需水晶",146,15,325,30,14,muted);
+        TextAt(right,"全部开放    /    仅本地房间生效",146,15,325,30,14,muted);
         var searchBox=Box(right,well,18,55,539,39);
         search=new TextBox{BackColor=well,ForeColor=white,Font=new Font("Microsoft YaHei UI",16,GraphicsUnit.Pixel),
             BorderStyle=BorderStyle.None,MaxLength=52};
@@ -146,9 +146,15 @@ internal sealed class Hall : Form
             if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;Equip();}
             if(e.KeyCode==Keys.Escape){search.Clear();e.SuppressKeyPress=true;}
         };
-        status=TextAt(this,"正在检查组件",25,587,731,31,17,mint,true);
-        hint=TextAt(this,"按名称、代号或拼音首字母搜索，如「黄金 AK」「白银M4」「hjawm」。",25,618,743,32,14,muted);
-        play=Btn(this,"查看组件",779,592,221,56,()=>{
+        status=TextAt(this,"正在检查组件",25,587,520,31,17,mint,true);
+        hint=TextAt(this,"按名称、代号或拼音首字母搜索，如「黄金 AK」「白银M4」「hjawm」。",25,618,523,32,14,muted);
+        if(!editor)online=Btn(this,"查看微端状态",552,592,205,56,()=>{
+            string requested=online.Text;
+            ShowSetup();
+            setup.Official(requested);
+            RefreshState();
+        });
+        play=Btn(this,"检查本地组件",771,592,229,56,()=>{
             if(editor){DialogResult=DialogResult.OK;return;}
             if(setup.CanPlay){setup.StartRoom();RefreshState();}else ShowSetup();
         },true);
@@ -177,7 +183,7 @@ internal sealed class Hall : Form
         if(!preview)Shown+=delegate{setup.Prepare();pulse.Start();search.Focus();};
         FormClosing+=delegate(object s,FormClosingEventArgs e){
             if(setup.InRoom && e.CloseReason==CloseReason.UserClosing){
-                e.Cancel=true;hint.Text="请先关闭 V26 本地大厅或在组件检查页取消校验。";return;}
+                e.Cancel=true;hint.Text="请先关闭本地大厅或在组件检查页取消校验。";return;}
             pulse.Stop();setup.Shutdown();
         };
         FormClosed+=delegate{pulse.Dispose();};
@@ -210,7 +216,7 @@ internal sealed class Hall : Form
         }
         gear=Gear.Parse(data);
         RefreshSlots();
-        Persist("V26 大厅配装已同步");
+        Persist("本地大厅配装已同步");
         return data;
     }
     void Persist(string msg)
@@ -232,6 +238,13 @@ internal sealed class Hall : Form
         desk.Enabled=!setup.InRoom;
         play.Text=setup.InRoom?"本地大厅运行中":setup.ShortAction;
         play.Enabled=!setup.InRoom;
+        bool local=setup.CanPlay || setup.InRoom;
+        play.BackColor=local?gold:band;
+        play.ForeColor=local?bg:white;
+        online.Text=setup.OfficialAction;
+        online.Enabled=!setup.InRoom;
+        online.BackColor=local?band:gold;
+        online.ForeColor=local?white:bg;
     }
     void ShowSetup(){overlay.Visible=true;overlay.BringToFront();setup.Show();}
     void ShowInfo(string title,string body)
@@ -272,7 +285,7 @@ internal sealed class Hall : Form
         }
         for(int i=0;i<slots.Length;i++){
             var w=gear.At(i);
-            slots[i].Text=w!=null?w.Name:i==2?"默认匕首":i==Weapon.Smoke&&!hasSmoke?"本版未收录":"未装备";
+            slots[i].Text=w!=null?w.Name:i==2?"默认匕首":i==Weapon.Smoke&&!hasSmoke?"未收录":"未装备";
             slots[i].ForeColor=w==null?muted:white;
         }
         list.Invalidate();Selected();
@@ -286,7 +299,7 @@ internal sealed class Hall : Form
             foreach(var w in current)list.Items.Add(w.Name);
             empty.Text=!hasSmoke && (filter==Weapon.Smoke ||
                 (filter<0 && (search.Text.Contains("烟雾")||search.Text.Trim().Equals("smoke",StringComparison.OrdinalIgnoreCase))))?
-                "2016 版 V26 没有可出战的烟雾弹。\n手雷和闪光弹可同时携带，每类限一件。":
+                "当前武器库没有可出战的烟雾弹。\n手雷和闪光弹可同时携带，每类限一件。":
                 "没找到武器。试试缩短关键词或切换到「全部」。";
             list.Visible=current.Count>0;
             empty.Visible=current.Count==0;
@@ -300,7 +313,7 @@ internal sealed class Hall : Form
     {
         Weapon w=SelectedWeapon;
         put.Enabled=w!=null && w!=gear.At(w.Slot);
-        selection.Text=w==null?(filter==Weapon.Smoke&&!hasSmoke?"当前版本的投掷位可带一枚手雷和一枚闪光弹":"暂无匹配的武器"):w.Name+"    →    背包 "+(gear.Bag+1)+"   /   "+Weapon.Slots[w.Slot];
+        selection.Text=w==null?(filter==Weapon.Smoke&&!hasSmoke?"可带一枚手雷和一枚闪光弹":"暂无匹配的武器"):w.Name+"    →    背包 "+(gear.Bag+1)+"   /   "+Weapon.Slots[w.Slot];
         put.Text=w==null?"选择武器":!put.Enabled?"已装备":
             gear.At(w.Slot)==null?"装备到"+Weapon.Slots[w.Slot]:"替换"+Weapon.Slots[w.Slot];
     }
@@ -350,14 +363,17 @@ internal sealed class Hall : Form
         var restored=Gear.Read(save);
         Checks.Assert(restored.Encode()==gear.Encode() && gear.Bag==5 && gear.Person==19 && gear.Variant==3 &&
             gear.At(0).Code=="ak47_g" && gear.At(1).Code=="deagle" && gear.At(2).Code=="laser_sword" &&
-            gear.At(Weapon.Grenade).Code=="highgrenade_g" && gear.At(Weapon.Flash).Code=="flashgrenade","sixth bag and roles round-trip through the installed V26 warehouse");
+            gear.At(Weapon.Grenade).Code=="highgrenade_g" && gear.At(Weapon.Flash).Code=="flashgrenade","sixth bag and roles round-trip through the installed warehouse");
         overlay.Visible=false;RefreshState();
-        Checks.Assert(!setup.CanPlay && !Visible && play.Text=="查看组件","missing components return to equipment UI");
+        Checks.Assert(!setup.CanPlay && !Visible && play.Text=="检查本地组件" && online.Text=="启动官方微端","missing components return to equipment UI");
         setup.Shutdown();pulse.Dispose();
     }
     internal void Exercise(string dir)
     {
-        status.Text="V26 已就绪    /    994_64    /    U4200 推理";play.Text="进入本地大厅";
+        setup.PreviewState(false);RefreshState();Shot(dir,"hall-first");
+        Checks.Assert(online.Text=="启动官方微端" && play.Text=="检查本地组件" && !setup.CanPlay,"official entry stays separate from a missing local room");
+        setup.PreviewState(true);RefreshState();
+        Checks.Assert(online.Text=="启动官方微端" && play.Text=="进入本地大厅" && setup.CanPlay,"verified local room has priority");
         Shot(dir,"hall");
         search.Text="黄金 AK";Equip();
         Checks.Assert(gear.At(0).Code=="ak47_g" && gear.At(1).Code=="usp45","fuzzy result equips primary only");

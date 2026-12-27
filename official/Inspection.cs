@@ -13,13 +13,13 @@ using Microsoft.Win32;
 // resource integrity, current map, or a successful connection to a game.
 internal sealed class Observations
 {
-    internal bool Lobby, Battle;
+    internal bool Lobby, Battle, LocalRunning;
     internal string Active;
     internal bool Unknown;
     internal bool Running { get { return Active!=null; } }
-    internal bool ShouldStart(bool afterSetup)
+    internal bool ShouldStart()
     {
-        return !Running && !(afterSetup && Unknown);
+        return !LocalRunning && !Running && !Unknown;
     }
 
     [DllImport("kernel32.dll",SetLastError=true)]
@@ -94,9 +94,13 @@ internal sealed class Observations
                     if(active || p.SessionId!=current.SessionId)continue;
                     string path=ImagePath(p.Id);
                     if(path==null)continue;
-                    active=path.EndsWith(@"\V26本地房间\2016组件\display\DisplayTest.exe",StringComparison.OrdinalIgnoreCase) ||
-                           path.EndsWith(@"\V26本地房间\2016组件\server\SSJJLocalServer.Lobby.exe",StringComparison.OrdinalIgnoreCase) ||
-                           (name=="双击开始" && File.Exists(Path.Combine(Path.GetDirectoryName(path),"文件校验.sha256")));
+                    string dir=Path.GetDirectoryName(path);
+                    if(name=="双击开始")active=File.Exists(Path.Combine(dir,"文件校验.sha256"));
+                    else if(path.EndsWith(@"\display\DisplayTest.exe",StringComparison.OrdinalIgnoreCase) ||
+                            path.EndsWith(@"\server\SSJJLocalServer.Lobby.exe",StringComparison.OrdinalIgnoreCase)){
+                        string root=Path.GetDirectoryName(dir);
+                        active=root!=null && File.Exists(Path.Combine(root,"清单.sha256"));
+                    }
                 }catch(InvalidOperationException){}
                 catch(System.ComponentModel.Win32Exception){}
             }
@@ -109,6 +113,7 @@ internal sealed class Observations
     {
         string dir=Path.GetDirectoryName(launcher);
         var result=new Observations {
+            LocalRunning=LocalLobbyActive(),
             Lobby=Has(dir,@"Lobby\AirLobbyPreloader.exe") ||
                   InVersion(dir,"UnityLobby",d=>Has(d,"UnityLobby.exe")),
             Battle=InVersion(dir,"battle",d=>Has(d,"SSJJ_BattleClient_Unity.exe") &&
@@ -180,7 +185,7 @@ internal sealed class Inspection
             req.Timeout=5000;
             req.ReadWriteTimeout=5000;
             req.AllowAutoRedirect=false;
-            req.UserAgent="Desert31-OfficialSetup/1.4-rc.2";
+            req.UserAgent="Desert31-OfficialSetup";
             using(var resp=(HttpWebResponse)req.GetResponse())
                 return (int)resp.StatusCode>=200&&(int)resp.StatusCode<300;
         }
@@ -188,24 +193,27 @@ internal sealed class Inspection
         catch(Exception){return false;}
     }
 
-    internal static string EnvironmentInfo()
+    internal static bool RuntimeReady()
     {
-        int release=0;
-        try{release=Convert.ToInt32(Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full","Release",0));}
-        catch(Exception){}
-        string framework=release>=533320?"4.8.1":release>=528040?"4.8":release>=461808?"4.7.2":release>=460798?"4.7":release>=393295?"4.6":"已加载";
-        return "Windows "+(Environment.Is64BitOperatingSystem?"64":"32")+" 位    ·    .NET Framework "+framework;
+        try{
+            return Environment.Is64BitOperatingSystem && Convert.ToInt32(Registry.GetValue(
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full","Release",0))>=528040;
+        }catch(Exception){return false;}
     }
 
     internal static Inspection Scan(IEnumerable<string> paths,Installer cache,Installer.Transfer transfer,
-        Action<Phase,int> update,CancellationToken token,Func<bool> allowDownload=null)
+        Action<Phase,int> update,CancellationToken token,Action onMissing=null)
     {
         var result=new Inspection();
         token.ThrowIfCancellationRequested();
         result.Client=OfficialClient.Find(paths);
         token.ThrowIfCancellationRequested();
         if(result.Client!=null)result.Live=Observations.Read(result.Client);
-        else if(allowDownload==null || allowDownload())result.Package=cache.Prepare(update,token,transfer);
+        else{
+            if(onMissing!=null)onMissing();
+            token.ThrowIfCancellationRequested();
+            result.Package=cache.Prepare(update,token,transfer);
+        }
         token.ThrowIfCancellationRequested();
         return result;
     }

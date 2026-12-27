@@ -6,7 +6,7 @@ if ($Model) {
     if ($weight.PSIsContainer -or ($weight.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $weight.Length -ne 5252488 -or
         (Get-FileHash -LiteralPath $weight.FullName -Algorithm SHA256).Hash -ne '451e2fd1711df012b44674b9998dc944ba09319124bfbc1a9669b06d8f250a2b') {
-        throw 'Expected the verified U4200 model'
+        throw 'Expected the verified model'
     }
 }
 Push-Location -LiteralPath $PSScriptRoot
@@ -15,7 +15,7 @@ try {
     $null=New-Item -ItemType Directory -Force -Path 'bin'
     $src=if(Test-Path -LiteralPath '.\src\RoomPolicy.cs'){'.\src'}else{'..\src'}
     $sources=@('OfficialClient.cs','Installer.cs','Inspection.cs','Lobby.cs','Gear.cs','Hall.cs','Assistant.cs','Start.cs',(Join-Path $src 'DesertActors.cs'),(Join-Path $src 'RoomPolicy.cs'))
-    $content=@('/resource:Armory.txt,Armory.txt','/resource:Rules.txt,Rules.txt','/resource:V26Hall.py,V26Hall.py')
+    $content=@('/resource:Armory.txt,Armory.txt','/resource:Rules.txt,Rules.txt','/resource:RoomAdapter.py,RoomAdapter.py')
     $content+=@('/resource:玩家说明.txt,PlayerGuide.txt','/resource:LICENSE,LICENSE')
     if ($Model) {
         $content+=@('/define:EMBED_MODEL',('/resource:'+$weight.FullName+',desert31.fp16.dgr'))

@@ -8,9 +8,9 @@ using System.Text;
 using System.Threading;
 using Desert31;
 
-// Recognize existing, user-supplied V26 installations. No game data or client
+// Recognize existing, user-supplied room installations. No game data or client
 // is included. The only file this helper can add is a missing, pinned AI model
-// in a V26 installation that already declares that model in its own manifest.
+// in a room installation that already declares that model in its own manifest.
 internal sealed class Lobby
 {
     internal const string Entry="双击开始.exe";
@@ -25,19 +25,22 @@ internal sealed class Lobby
     internal string Root, BattleVersion, Error;
     internal bool Enhanced, MissingModel, NeedsBattle;
     internal bool Ready { get {return Root!=null && BattleVersion!=null && Error==null;} }
-    internal string Label { get {return Enhanced?"U4200 推理":"内置人机";} }
+    internal string Label { get {return Enhanced?"本地 AI 已就绪":"使用房间自带人机";} }
 
     static string Home
     {
         get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Desert31-U4200-Test");}
     }
     static string SavedPath { get{return Path.Combine(Home,"local-lobby.txt");} }
+    // A remembered path is only a discovery hint. Recheck the actual file on every start.
+    internal static string LauncherHint { get{return Path.Combine(Home,"launcher.txt");} }
     internal static string ExecutableFolder { get{return AppDomain.CurrentDomain.BaseDirectory;} }
 
     internal static string ComponentRoot(string dir)
     {
         if(File.Exists(Path.Combine(dir,Inventory)))return dir;
-        if(File.Exists(Path.Combine(dir,"2016组件",Inventory)))return Path.Combine(dir,"2016组件");
+        foreach(string child in new[]{"组件","本地房间组件",@"本地房间\组件","2016组件"})
+            if(File.Exists(Path.Combine(dir,child,Inventory)))return Path.Combine(dir,child);
         return Path.Combine(dir,Kit);
     }
     static bool Candidate(string dir)
@@ -56,7 +59,7 @@ internal sealed class Lobby
             Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)})
         {
             if(String.IsNullOrWhiteSpace(root))continue;
-            foreach(string child in new[]{"","V26五地图","V26-Desert31","生死狙击","V26"})
+            foreach(string child in new[]{"","本地房间","V26五地图","V26-Desert31","生死狙击","V26"})
             {
                 string dir=Path.Combine(root,child);
                 if(seen.Add(dir)&&Candidate(dir))yield return dir;
@@ -66,11 +69,17 @@ internal sealed class Lobby
 
     static string Previous()
     {
+        string path=ReadHint(SavedPath);
+        return Candidate(path)?path:null;
+    }
+
+    internal static string ReadHint(string file)
+    {
         try{
-            var f=new FileInfo(SavedPath);
+            var f=new FileInfo(file);
             if(f.Exists && f.Length<=2048 && (f.Attributes&FileAttributes.ReparsePoint)==0){
                 string path=File.ReadAllText(f.FullName,Encoding.UTF8).Trim();
-                if(Candidate(path))return path;
+                if(OfficialClient.LocalPath(path))return path;
             }
         }catch(Exception){}
         return null;
@@ -78,12 +87,24 @@ internal sealed class Lobby
 
     internal void Remember()
     {
-        if(!Ready)return;
+        if(!Ready && !NeedsBattle)return;
+        RememberPath(SavedPath,Root);
+    }
+
+    internal static void RememberPath(string file,string path)
+    {
         try{
             Directory.CreateDirectory(Home);
             if((File.GetAttributes(Home)&FileAttributes.ReparsePoint)!=0)return;
-            if(File.Exists(SavedPath) && (File.GetAttributes(SavedPath)&FileAttributes.ReparsePoint)!=0)return;
-            File.WriteAllText(SavedPath,Root,new UTF8Encoding(false));
+            if(File.Exists(file) && (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)return;
+            string tmp=Path.Combine(Home,Guid.NewGuid().ToString("N")+".tmp");
+            try{
+                using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    var bytes=Encoding.UTF8.GetBytes(path);
+                    f.Write(bytes,0,bytes.Length);
+                }
+                if(File.Exists(file))File.Replace(tmp,file,null);else File.Move(tmp,file);
+            }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }catch(Exception){}
     }
 
@@ -235,9 +256,19 @@ internal sealed class Lobby
                 if(ext==".exe"||ext==".pyd"||ext==".dll"||ext==".py"||ext==".pyw"||ext==".pyc"||
                    ext=="._pth"||ext==".pth"||ext==".zip"||ext==".config"||ext==".swf"||
                    prefix.StartsWith("runtime/",StringComparison.OrdinalIgnoreCase)||prefix.StartsWith("display/",StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("发现清单外的可执行组件 "+Path.GetFileName(entry));
+                    throw new InvalidDataException("组件目录中有清单外的程序，请选择完整且未经改动的组件文件夹。");
             }
         }
+    }
+
+    static string Component(string key)
+    {
+        if(key==Model)return "房间权重";
+        if(key.StartsWith("resources/"))return "游戏资源";
+        if(key.StartsWith("runtime/"))return "运行环境";
+        if(key.StartsWith("display/"))return "大厅显示组件";
+        if(key.StartsWith("server/"))return "房间服务组件";
+        return "本地房间组件";
     }
 
     internal static Lobby Inspect(string root,string launcher,bool deep,CancellationToken token)
@@ -246,10 +277,10 @@ internal sealed class Lobby
         string pin;
         byte[] data=Manifest(l.Root,Inventory,out pin);
         if(pin==PreviousAiCore)
-            throw new InvalidDataException("此目录使用 U3800 战斗服。请选 U4200 版组件，或用 1.3 启动原版。请勿覆盖旧权重。");
+            throw new InvalidDataException("此房间组件与内置 AI 不匹配。请使用原来的启动程序，不要覆盖权重。");
         l.Enhanced=pin==AiCore;
         if(!l.Enhanced && pin!=BaseCore)
-            throw new InvalidDataException("未识别此 V26 组件清单。请选择五地图版或全资源版的 2016组件 目录。");
+            throw new InvalidDataException("未识别房间组件。请选择原有组件中包含「清单.sha256」的文件夹。");
         var entries=Parse(data);
         if(entries.Count!=(l.Enhanced?3608:3607)||!entries.ContainsKey("armory_lab.py")||
            !entries.ContainsKey(Runtime)||!entries.ContainsKey(Host))throw new InvalidDataException("组件清单不完整。");
@@ -262,17 +293,17 @@ internal sealed class Lobby
                 l.MissingModel=true;
                 continue;
             }
-            if(!File.Exists(path))throw new InvalidDataException("本地大厅缺少文件 "+Path.GetFileName(path));
+            if(!File.Exists(path))throw new InvalidDataException(Component(item.Key)+"缺少文件，请检查房间组件是否完整。");
             if((deep||item.Key=="armory_lab.py"||item.Key==Host||item.Key==Model||item.Key==Runtime) &&
                !Matches(path,item.Value))
-                throw new InvalidDataException("文件校验未通过 "+Path.GetFileName(path));
+                throw new InvalidDataException(Component(item.Key)+"校验未通过。请保留原文件，选择完整的房间组件。");
         }
         if(l.Enhanced){
-            if(entries[Model]!=RoomPolicy.ModelSHA256)throw new InvalidDataException("权重版本不匹配。");
+            if(entries[Model]!=RoomPolicy.ModelSHA256)throw new InvalidDataException("权重与房间组件不匹配。");
             ExerciseModel(l.MissingModel?null:Resolve(l.Root,Model));
         }
         if(launcher!=null)l.BattleVersion=Compatible(launcher,l.Root,entries,token);
-        if(l.BattleVersion==null){l.NeedsBattle=true;l.Error="未找到与 V26 匹配的官方战斗组件。";}
+        if(l.BattleVersion==null){l.NeedsBattle=true;l.Error="官方战斗组件缺失或与本地房间不匹配。";}
         return l;
     }
 
@@ -285,11 +316,12 @@ internal sealed class Lobby
             token.ThrowIfCancellationRequested();
             Lobby test;
             try{
-                if(!Candidate(root))throw new InvalidDataException("未找到 V26 本地组件清单。");
+                if(!Candidate(root))throw new InvalidDataException("在所选目录中找不到房间组件清单。");
                 test=Inspect(root,launcher,deep,token);
             }
             catch(OperationCanceledException){throw;}
-            catch(Exception ex){test=new Lobby{Root=root,Error=ex.Message};}
+            catch(InvalidDataException ex){test=new Lobby{Root=root,Error=ex.Message};}
+            catch(Exception){test=new Lobby{Root=root,Error="无法完整读取房间组件，请确认文件可用且未被占用。"};}
             if(test.Ready || (launcher==null && test.NeedsBattle)){
                 if(test.Enhanced || selected!=null)return test;
                 if(builtin==null)builtin=test;
@@ -300,7 +332,7 @@ internal sealed class Lobby
         return builtin??first??new Lobby();
     }
 
-    // --check reads files. --room-check also validates an isolated V26 profile without playing.
+    // --check reads files. --room-check also validates an isolated room profile without playing.
     internal static int Diagnose(string root,bool verifyProfile)
     {
         try{
@@ -325,12 +357,12 @@ internal sealed class Lobby
     {
         var state=Observations.Read(launcher);
         if(state.Running||state.Unknown)throw new IOException("请先关闭已运行的官方微端和对局。");
-        if(Observations.LocalLobbyActive())throw new IOException("V26 大厅或对局已在运行，请切回原窗口，避免重复读写存档。");
+        if(state.LocalRunning)throw new IOException("本地大厅或对局已在运行，请切回原窗口，避免重复读写存档。");
     }
 
     internal string Open(string launcher,CancellationToken token,string selection=null,Action onStart=null,Func<bool,string,string> exchange=null)
     {
-        if(!Ready)throw new InvalidOperationException("缺少已通过验证的 V26 本地组件。");
+        if(!Ready)throw new InvalidOperationException("本地房间组件尚未通过校验。");
         OfficialClient.CheckOrOpen(launcher,false,false);
         EnsureIdle(launcher);
         var verified=Inspect(Root,launcher,true,token);
@@ -362,8 +394,8 @@ internal sealed class Lobby
         string pin;
         var files=Parse(Manifest(Root,Inventory,out pin));
         if(pin!=(Enhanced?AiCore:BaseCore))throw new InvalidDataException("清单发生变化。");
-        byte[] src=Encoding.UTF8.GetBytes(Weapon.Resource("V26Hall.py"));
-        const string loader="import sys; exec(compile(sys.stdin.buffer.read(int(sys.argv.pop(1))), 'V26Hall.py', 'exec'))";
+        byte[] src=Encoding.UTF8.GetBytes(Weapon.Resource("RoomAdapter.py"));
+        const string loader="import sys; exec(compile(sys.stdin.buffer.read(int(sys.argv.pop(1))), 'RoomAdapter.py', 'exec'))";
         var start=new ProcessStartInfo{
             FileName=runtime,WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,
             Arguments="-I -B -S -X utf8 -c \""+loader+"\" "+src.Length+" "+operation+" "+validated,
@@ -377,9 +409,9 @@ internal sealed class Lobby
         string os=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         start.EnvironmentVariables["PATH"]=Path.GetDirectoryName(runtime)+";"+Path.Combine(os,"System32")+";"+os;
         using(var input=File.Open(runtime,FileMode.Open,FileAccess.Read,FileShare.Read)){
-            if(Digest(input)!=files[Runtime])throw new InvalidDataException("V26 运行环境已变化。");
+            if(Digest(input)!=files[Runtime])throw new InvalidDataException("本地房间组件已变化，请重新检查。");
             using(var p=Process.Start(start)){
-                if(p==null)throw new IOException("无法打开 V26 本地房间。");
+                if(p==null)throw new IOException("无法打开本地房间。");
                 var errors=p.StandardError.ReadToEndAsync();
                 var output=new StringBuilder();
                 using(var pipe=p.StandardInput.BaseStream){
@@ -404,10 +436,10 @@ internal sealed class Lobby
                 p.WaitForExit();
                 string result=output.ToString().Trim();
                 if(p.ExitCode!=0){
-                    var lines=errors.Result.Trim().Split('\n');
-                    throw new IOException("本地建房未完成。"+lines[lines.Length-1].Trim());
+                    errors.Wait();
+                    throw new IOException("房间初始化失败。请关闭已有大厅，检查房间组件与当前配装。");
                 }
-                if(operation!="play" && !result.EndsWith("V26_ROOM_OK"))throw new IOException("房间回读失败。");
+                if(operation!="play" && !result.EndsWith("ROOM_OK"))throw new IOException("房间回读失败。");
                 return result;
             }
         }

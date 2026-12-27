@@ -116,10 +116,11 @@ internal static class Checks
         var idle=new Observations();
         var active=new Observations{Active="微端"};
         var unknown=new Observations{Unknown=true};
-        Assert(idle.ShouldStart(true) && !active.ShouldStart(true) && !unknown.ShouldStart(true),
+        Assert(idle.ShouldStart() && !active.ShouldStart() && !unknown.ShouldStart(),
             "auto-start after setup only if no running or uncertain process");
-        Assert(!active.ShouldStart(false) && unknown.ShouldStart(false),
-            "skip duplicates and allow user-confirmed launch on unknown state");
+        var local=new Observations{LocalRunning=true};
+        Assert(!local.ShouldStart(),
+            "block launching while a local room is active");
         string wrong=typeof(Checks).Assembly.Location;
         Reject<InvalidDataException>(()=>OfficialClient.VerifySignature(wrong),"Windows rejects unsigned test binary");
         foreach(bool setup in new[]{true,false})
@@ -149,6 +150,23 @@ internal static class Checks
         Reject<InvalidDataException>(()=>Lobby.Resolve(dir,"/absolute"),"rooted path rejected");
         var none=Lobby.Find(dir,Path.Combine(dir,"WDlauncher.exe"),CancellationToken.None);
         Assert(!none.Ready,"missing lobby does not report AI ready");
+        foreach(string name in new[]{"组件","本地房间组件"}){
+            string child=Directory.CreateDirectory(Path.Combine(dir,name)).FullName;
+            var manifest=Path.Combine(child,Lobby.Inventory);
+            try{
+                File.WriteAllText(manifest,"untrusted");
+                Assert(Lobby.ComponentRoot(dir)==child && Lobby.ComponentRoot(child)==child,
+                    "discover named folder and parent "+name);
+                Assert(!Lobby.Find(dir,null,CancellationToken.None,true).Ready,"a folder name never authorizes a room");
+            }finally{File.Delete(manifest);Directory.Delete(child,false);}
+        }
+        string hint=Path.Combine(dir,"hint.txt");
+        try{
+            File.WriteAllText(hint,dir);
+            Assert(Lobby.ReadHint(hint)==dir,"local path accepted as a discovery hint");
+            File.WriteAllText(hint,"relative");
+            Assert(Lobby.ReadHint(hint)==null,"relative discovery hint ignored");
+        }finally{File.Delete(hint);}
         string list=Path.Combine(dir,Lobby.Inventory),entry=Path.Combine(dir,Lobby.Entry);
         try{
             File.WriteAllText(list,new string('0',64)+"  "+Lobby.Entry+"\n"+new string('0',64));
@@ -247,10 +265,10 @@ internal static class Checks
             if(args.Length==3 && args[0]=="--lobby"){
                 OfficialClient.CheckOrOpen(args[2],false,false);
                 var preflight=Lobby.Find(args[1],null,CancellationToken.None);
-                Assert(preflight.NeedsBattle && !preflight.Ready,"V26 found before official installation, play still blocked");
+                Assert(preflight.NeedsBattle && !preflight.Ready,"room found before official installation, play still blocked");
                 var room=Lobby.Inspect(args[1],args[2],true,CancellationToken.None);
                 Assert(room.Ready,"complete verified user-supplied room and compatible battle component");
-                string path=Path.Combine(Path.GetTempPath(),"v26-bags-"+Guid.NewGuid().ToString("N")+".txt");
+                string path=Path.Combine(Path.GetTempPath(),"room-bags-"+Guid.NewGuid().ToString("N")+".txt");
                 try{using(var form=new Hall(true,path))form.ExerciseLobby(args[1],args[2]);}
                 finally{if(File.Exists(path))File.Delete(path);}
                 var audit=new Gear{Bag=5,Person=19,Variant=3};
@@ -262,8 +280,14 @@ internal static class Checks
             }
             if(args.Length!=1)return 2;
             if(args[0]=="--preview"){
+                foreach(string resource in new[]{"PlayerGuide.txt","Rules.txt"}){
+                    string content=Weapon.Resource(resource);
+                    foreach(string label in new[]{"V26","U4200","U3800","994_64","21_64","RC1","RC2","RC3","v1."})
+                        if(content.Contains(label))throw new Exception(resource+" contains internal identifier "+label);
+                }
+                Assert(true,"embedded instructions use player-facing component names");
                 using(var form=new Assistant(true))form.Preview(AppDomain.CurrentDomain.BaseDirectory);
-                string test=Path.Combine(Path.GetTempPath(),"v26-bags-"+Guid.NewGuid().ToString("N")+".txt");
+                string test=Path.Combine(Path.GetTempPath(),"room-bags-"+Guid.NewGuid().ToString("N")+".txt");
                 try{using(var form=new Hall(true,test))form.Exercise(AppDomain.CurrentDomain.BaseDirectory);}
                 finally{if(File.Exists(test))File.Delete(test);}
                 return 0;

@@ -103,6 +103,9 @@ internal static class OfficialClient
     internal static List<string> Candidates()
     {
         var dirs=new List<string>();
+        string remembered=Lobby.ReadHint(Lobby.LauncherHint);
+        if(remembered!=null && String.Equals(Path.GetFileName(remembered),ClientName,StringComparison.OrdinalIgnoreCase)
+            && File.Exists(remembered))dirs.Add(Path.GetDirectoryName(remembered));
         foreach(var view in new[]{RegistryView.Registry32,RegistryView.Registry64})
         foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
         {
@@ -159,7 +162,7 @@ internal static class OfficialClient
         if(setup)
         {
             if(!KnownInstaller(stream))
-                throw new InvalidDataException("安装程序版本已变化或文件不完整。请从 4399 官网下载安装。");
+                throw new InvalidDataException("安装程序已更新或文件不完整。请从 4399 官网下载安装。");
         }
         else if(!String.Equals(Path.GetFileName(path),ClientName,StringComparison.OrdinalIgnoreCase) ||
                 FileVersionInfo.GetVersionInfo(path).ProductName!="WDlauncher")
