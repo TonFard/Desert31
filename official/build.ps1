@@ -15,7 +15,7 @@ try {
     $null=New-Item -ItemType Directory -Force -Path 'bin'
     $src=if(Test-Path -LiteralPath '.\src\RoomPolicy.cs'){'.\src'}else{'..\src'}
     $sources=@('OfficialClient.cs','Installer.cs','Inspection.cs','Lobby.cs','Resources.cs','Gear.cs','Hall.cs','Assistant.cs','Start.cs',(Join-Path $src 'DesertActors.cs'),(Join-Path $src 'RoomPolicy.cs'))
-    $content=@('/resource:Armory.txt,Armory.txt','/resource:Rules.txt,Rules.txt','/resource:RoomAdapter.py,RoomAdapter.py')
+    $content=@('/define:LEGACY_LAUNCHER','/resource:Armory.txt,Armory.txt','/resource:Rules.txt,Rules.txt','/resource:RoomAdapter.py,RoomAdapter.py')
     $content+=@('/resource:玩家说明.txt,PlayerGuide.txt','/resource:LICENSE,LICENSE')
     # res_index.jsonl 内嵌进 exe：2650 个战斗 bundle 的 SHA-256，其中 2644 个带官方 CDN 地址。
     # 由 work/build_res_index.py 从 V26 的「清单.sha256」+「verified.jsonl」生成。

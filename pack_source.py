@@ -27,6 +27,18 @@ FILES = (
     "official/README.md",
     "official/玩家说明.txt",
     "official/LICENSE",
+    "local/Assistant.cs",
+    "local/build.ps1",
+    "local/Hall.cs",
+    "local/Inspection.cs",
+    "local/Lobby.cs",
+    "local/RoomAdapter.py",
+    "local/RoomPins.cs",
+    "local/Rules.txt",
+    "local/Start.cs",
+    "local/使用说明.txt",
+    "local/玩家说明.txt",
+    "local/README.md",
 )
 
 

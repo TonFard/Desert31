@@ -7,7 +7,11 @@ namespace Desert31
     public sealed class RoomPolicy
     {
         public const string ModelName = "desert31.fp16.dgr";
+#if LEGACY_LAUNCHER
         public const string ModelSHA256 = "451e2fd1711df012b44674b9998dc944ba09319124bfbc1a9669b06d8f250a2b";
+#else
+        public const string ModelSHA256 = "db81ec92fde6e1c81d19004a704872ff420cfd70fa8f9eb25565358f920d9538";
+#endif
         public const int ModelBytes = 5252488, IntervalMs = 500, Bots = 15;
         public const int SelfSize = 84, EntitySize = 200, VisibilitySize = 20;
         readonly DesertActors actors;
