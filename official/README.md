@@ -31,7 +31,12 @@ try {
 
 - 索引来源：V26 包的 `2016组件\清单.sha256`（3607 项，其中 2650 项是战斗资源）
   与官方核验记录 `verified.jsonl`（2766 项带 CDN 地址）的交集，见 `work/build_res_index.py`。
-- 2644 项带官方下载地址；其余 6 项在官方 CDN 上已返回 404，助手指明而不伪造。
+- 2644 项带官方下载地址；其余 6 项官方 CDN 返回 404（`verified.jsonl` 有记录），
+  助手指明而不伪造。这 6 项全是 `sound/weapon` 下的武器音效包，分别对应
+  末日审判（`sanDan_hero`、`sanDan_hero1`）、M200影袭（`cheyTacM200`）和
+  三个英雄/变异体（`pandoraMonther`、`pandoraMonther_baigu`、`polypideMonther`）。
+  它们都在交付 ZIP 里，完整组件自然有；只有文件被删才会卡住。
+  **缺这几项会影响对应武器的开火音效，官方 CDN 已不再提供，助手不会伪造。**
 - 检查只读：逐项比对 SHA-256，已有文件不动。补齐时先写 `.desert31.part`，
   校验通过才原子改名，中断不会留半个文件。
 - 下载源固定 `cdn.4399ssjj.com`，URL 只允许 `/s21/` 或 `/global_air/` 前缀。
