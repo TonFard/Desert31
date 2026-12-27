@@ -19,7 +19,7 @@ Get-FileHash .\Desert31-1.4.3-Full.zip -Algorithm SHA256
 应该得到：
 
 ```text
-7e410330ba2ee6d772fdeedbf4da399a9a3d1ceeab23b9ecd243a025ebdec8d3
+8d975e36fb6443f6892a3b0262c8f8ef5605a62f8d02afd5a6b945cae34ba31a
 ```
 
 对不上就是下载断了，重下。
@@ -280,6 +280,6 @@ echo $LASTEXITCODE
 
 包内含官方游戏资源与官方安装器。本项目与 4399 官方无关，这些内容仅供已拥有官方客户端的玩家本机使用。
 
-启动器 EXE SHA-256：`8ac008dd1bc634ffc274daaa508e4bae7d61edaac7192adae88a1c78d0c95cd6`
+启动器 EXE SHA-256：`af17215a56f8b6cfeaebb391ea2201d785fa8e17069ae692278b417ed38a05ea`
 
 [玩家说明](official/玩家说明.txt) · [房间规则](official/Rules.txt) · [开发者文档](official/)
