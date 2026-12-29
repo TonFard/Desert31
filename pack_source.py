@@ -33,6 +33,8 @@ FILES = (
     "local/Inspection.cs",
     "local/Lobby.cs",
     "local/RoomAdapter.py",
+    "local/project_hall.py",
+    "local/room.py",
     "local/RoomPins.cs",
     "local/Rules.txt",
     "local/Start.cs",
