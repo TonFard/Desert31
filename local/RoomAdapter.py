@@ -2,11 +2,16 @@
 """Local lobby adapter. Only the temporary offline profile belongs to this process."""
 import json
 import os
+import re
+import time
 import sys
 import tempfile
+import threading
+import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
+GENERATION = os.environ.get('D31_GENERATION', '本地模型')
 BASE = Path.cwd()
 sys.path.insert(0, str(BASE))
 import armory_lab
@@ -21,11 +26,47 @@ BAGS = 6
 # The editor keeps independent categories. The room stores throwables contiguously
 # from bom1, so a flash-only bag must still put its first throwable in bom1.
 THROWN = {7: 3, 9: 4, 8: 5}
+# The project adds the 2019 standard smoke grenade to the 2016 session only.
+SMOKE_ID = 12020
+SMOKE_ICON = '1_%d' % SMOKE_ID
+PROJECT = os.environ.get('D31_PROJECT_RUNTIME')
+WEAPON_COUNT = 246 if PROJECT else 245
 
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def register_smoke(lab):
+    """Extend the isolated session after the kit has validated its original 245 rows."""
+    table = lab.save.t
+    specs, files = inventory.weapon_index()
+    # Use the same battle manifest as the room. No dependency on development CSVs.
+    names = ('ssjj_shader/common', 'ssjj_shader/rpgeffect', 'weapon/smoke', 'weapon/smoke$2')
+    manifest = ET.parse(BASE / 'resources' / 'battle_manifest.xml').getroot()
+    assets = {e.get('name'): dict(bundle=e.get('name'), md5=e.get('md5'), size=e.get('size'))
+              for e in manifest if e.get('name') in names}
+    require(len(assets) == len(names), '缺少烟雾弹资源记录')
+    # This is the temporary simulation index. The live room verifies actual files.
+    for name, asset in assets.items():
+        existing = files.get(name, asset)
+        require(re.fullmatch('[0-9a-f]{32}', asset['md5'] or '') and int(asset['size']) > 0 and
+                (asset['md5'], asset['size']) == (existing['md5'], existing['size']),
+                '烟雾弹资源版本不一致 ' + name)
+    spec = dict(code='smoke', name='烟雾弹', type='3', slot='4', reason='', requires='|'.join(names),
+                attack='Grenade', special='Grenade', reload='Default')
+    row = dict(id=SMOKE_ID, codeName='smoke', name='烟雾弹', type=4, subType=8)
+    require(table['shop_weapon'].get(SMOKE_ID, row) == row and
+            table['by_code'].get('smoke', row) == row and specs.get('smoke', spec) == spec,
+            '烟雾弹编号或代号重复')
+    for name, asset in assets.items():
+        files.setdefault(name, asset)
+    specs['smoke'] = spec
+    table['shop_weapon'][SMOKE_ID] = table['by_code']['smoke'] = table['display']['smoke'] = row
+    # Keep the kit's fixed reward pages and tier list untouched.
+    arsenal.STARTERS.add(SMOKE_ID)
+    lab.icons.setdefault(SMOKE_ICON, None)
 
 
 def column_of(row):
@@ -63,7 +104,7 @@ def setup(lab, data):
             len(codes) == WIDTH * BAGS, '背包或角色编号无效')
     table = lab.save.t
     catalog = table['by_code']
-    require(len(catalog) == 245 and set(arsenal.PROPS) == set(lobby_rooms.BIO_ITEMS),
+    require(len(catalog) == WEAPON_COUNT and set(arsenal.PROPS) == set(lobby_rooms.BIO_ITEMS),
             '请检查装备和道具表')
     wanted = {}
     for bag in range(BAGS):
@@ -146,9 +187,18 @@ def snapshot(lab):
         return ','.join([str(inv.selected), str(arsenal.avatar(db, inv.uid)), str(arsenal.mutant(db, inv.uid))] + codes)
 
 
+# The room monitor and equipment editor share one line-oriented pipe.
+_out_lock = threading.Lock()
+
+
+def emit(*parts):
+    with _out_lock:
+        print(*parts, flush=True)
+
+
 def exchange(event, config):
     # Only the parent Desert31 window is on the other end of these two pipes.
-    print(event, config, flush=True)
+    emit(event, config)
     if event == 'EDIT':
         reply = sys.stdin.buffer.readline(1024)
         require(reply.endswith(b'\n'), '未收到仓库的返回信息')
@@ -159,6 +209,72 @@ class LocalHall(armory_lab.Lab):
     """Use the installed project's own lobby, including its graphical warehouse."""
     notify = None
     score = ''
+    bot_status = ''
+    bot_drawn = ''
+    bot_report = None
+    verified_game = None
+
+    def __init__(self, display, root):
+        super().__init__(display, root)
+        if PROJECT:
+            register_smoke(self)
+
+    def uses_smoke(self):
+        return PROJECT and 'smoke' in snapshot(self).split(',')
+
+    def picture(self, key, x, y, w, h):
+        # The 2016 display has no smoke icon. Use its existing text renderer.
+        if key == SMOKE_ICON and not self.icons.get(key):
+            return dict(text='烟雾弹' if w < 80 else '烟雾弹  ·  SMOKE', x=x, y=y+(h-23)//2,
+                        w=w, h=23, align='center', size=12 if w < 80 else 16,
+                        color=0xBEE6FA, bold=True, target=-1)
+        return super().picture(key, x, y, w, h)
+
+    def open_verified(self, room, gear):
+        # The starting path used by both the room button and the match button.
+        self.verified_game = None
+        host = self.host
+        result = host.start(room, gear)
+        try:
+            require(host is self.player.host and host.active and
+                    Path(host.proc.args[0]).samefile(os.environ['D31_LOCAL_HOST']) and
+                    (self.bot_report is None or self.verified_game == host.game_id),
+                    '当前房间未确认训练权重，请从新入口重新启动')
+        except Exception:
+            host.close()
+            raise
+        return result
+
+    def waiting_room(self):
+        # The kit only labels reserved places. Distinguish them from active policy seats.
+        old = self.notice
+        latest = self.bot_status
+        if self.player and self.player.proc is not None and latest and not self.host.settled:
+            self.notice = latest
+        elif not old:
+            self.notice = GENERATION + ' · 已预留 15 席 · 点击「开始游戏」后核对实际决策'
+        self.bot_drawn = latest
+        try:
+            super().waiting_room()
+            for row in self.rows:
+                if row.get('text') == '16 / 16':
+                    row['text'] = '1 + 15 席' if self.host.player_ready else '预留 1 + 15 席'
+        finally:
+            self.notice = old
+
+    def poll_game(self):
+        changed = super().poll_game()
+        return changed or bool(self.player and self.player.proc is not None and self.bot_drawn != self.bot_status)
+
+    def start_game(self):
+        if self.bot_report:
+            self.bot_report('准备启动本地房间')
+        try:
+            super().start_game()
+        except Exception:
+            if self.bot_report:
+                self.bot_report('启动中断，请检查房间和战斗组件')
+            raise
 
     def panel(self):
         data = super().panel()
@@ -179,11 +295,32 @@ class LocalHall(armory_lab.Lab):
         self.v['warehouse'] = list(rows.values())
         try:
             if not self.notice:
-                self.notice = {1: '245 件武器', 2: '20 名人类', 3: '8 种道具', 4: '5 种变异体'}[self.filter] + ' · 全部开放'
+                self.notice = {1: '%d 件武器' % WEAPON_COUNT, 2: '20 名人类', 3: '8 种道具', 4: '5 种变异体'}[self.filter] + ' · 全部开放'
             super().storage()
             self.button(785, 78, 158, 28, '搜索武器 / 配装', 'searchGear', True)
+            if PROJECT:
+                self.throw_buttons(rows)
         finally:
             self.v['warehouse'] = source
+
+    def throw_buttons(self, rows):
+        # The old sheet draws two locks beside a single, packed bomb cell.
+        # Display the logical slots and use the same equip callback as a weapon card.
+        catalog = self.save.t['by_code']
+        bag = self.v['bagView'][self.v['selectedBag']]
+        equipped = {}
+        for key in ('cellBoom1', 'cellBoom2', 'cellBoom3'):
+            if bag[key]:
+                item = bag[key]['itemId']
+                equipped[column_of(self.save.t['shop_weapon'][item])] = item
+        for i, (code, label) in enumerate((('grenade', '手雷'), ('flashgrenade', '闪光'), ('smoke', '烟雾'))):
+            item = equipped.get(i+3, catalog[code]['id'])
+            action = 'throw' + str(i)
+            self.choices[action] = rows[1, item]
+            active = i+3 in equipped
+            self.button(1+54*i, 546, 54, 46, label, action, active)
+            self.rows[-1].update(text=label + ('\n卸下' if active else '\n装备'),
+                                 y=550, h=40, size=12, wrap=True)
 
     def button(self, x, y, w, h, label, action, gold=False):
         if action in ('mode14', 'start') or (action.startswith('map') and action != 'map31'):
@@ -196,14 +333,20 @@ class LocalHall(armory_lab.Lab):
         return super().gear_label() + ' · ' + (' / '.join(thrown) or '无投掷物')
 
     def stop_game(self, reason='已退出战斗 · 已保留出战配装'):
+        playing = self.player and self.player.proc is not None
         super().stop_game(reason)
+        if playing and self.bot_report:
+            self.bot_report('对局已结束', keep=True)
+            if not self.host.settled and self.bot_status:
+                self.notice = reason + ' · ' + self.bot_status
 
     def settle(self):
         host = self.host
         if (host and host.completed_at and not host.settled and self.player and self.player.proc is not None
                 and host.player_ready and len(host.rounds) == 5):
             host.settled = True
-            self.notice = self.score = host.result
+            stats = getattr(self, 'bot_status', '')
+            self.notice = self.score = host.result + (' · ' + stats if stats else '')
             self.last_match = dict(rounds=list(host.rounds), info=self.notice)
 
     def action(self, key, action):
@@ -227,7 +370,11 @@ class LocalHall(armory_lab.Lab):
                 super().action(0, action)
             finally:
                 self.host = host
-            self.room.starter = host.start
+            self.bot_status = self.bot_drawn = self.score = ''
+            self.room.starter = self.open_verified
+            if os.environ.get('D31_PROJECT_RUNTIME'):
+                self.room.current['ruleValue'] = 5
+            install_battle_bags(self.room)
             self.verify()
             return
         if self.section == 'room' and action in ('playUnity', 'openRoom'):
@@ -287,13 +434,56 @@ def verify_room(lab, expected):
     check_export(room, weapons)
 
 
+def battle_bag_lines(inv):
+    lines = []
+    for b in range(BAGS):
+        if b == inv.selected:
+            continue
+        bag = inv.bags[b]
+        # Use the active bag's packing convention for every reserve, even if
+        # an older profile has a gap before its first throwable.
+        names = packed_bag([(bag.get(k) or {}).get('code_name') or '-' for k in CELLS])
+        if inv.catalog_classic and names[2] == '-':
+            names[2] = 'dagger'
+        if names[3] == '-':
+            names = names[:3]
+        lines.append('# battleBag %d %s' % (b + 1, ' '.join(names)))
+    return lines
+
+
+def install_battle_bags(room):
+    if room is None or getattr(room, '_battle_bags_wrapped', False):
+        return
+    orig_export = room.export
+
+    def export_with_bags(entry):
+        slots = orig_export(entry)
+        inv = room.inventory()
+        extra = battle_bag_lines(inv)
+        if extra and room.loadout and room.loadout.is_file():
+            raw = room.loadout.read_text('ascii').splitlines()
+            if raw and raw[0].startswith('# lobby '):
+                filtered = [line for line in raw if not line.startswith('# battleBag ')]
+                updated = [filtered[0]] + extra + filtered[1:]
+                room.loadout.write_text('\n'.join(updated) + '\n', 'ascii')
+        return slots
+
+    room.export = export_with_bags
+    room._battle_bags_wrapped = True
+
+
 def check_export(room, weapons):
+    # Check the same hook installed at room creation, without repairing it here.
     slots = room.export(room.current)
     packed = packed_bag(weapons)
     require(slots == (packed if packed[3] != '-' else packed[:3]),
             '出战武器位置校验失败')
     lines = room.loadout.read_text('ascii').splitlines()
     require([s for s in lines if s and not s.startswith('#')] == slots, '房间记录与出战装备不符')
+    expected_extra = battle_bag_lines(room.inventory())
+    actual_extra = [s for s in lines if s.startswith('# battleBag ')]
+    require(actual_extra == expected_extra and len(actual_extra) == BAGS - 1,
+            '备用背包记录校验失败')
 
 
 def audit(lab, room):
@@ -302,10 +492,7 @@ def audit(lab, room):
     with inventory.transaction(lab.save.path) as db:
         inv = inventory.Inventory(db, table)
         ids = {r['code_name']: sid for sid, r in inv.items.items() if r['item_type'] == 1}
-    # Synthetic metadata verifies three-way layout without adding smoke to the 2016 catalog.
     require([column_of(dict(type=4, subType=t)) for t in (7, 9, 8)] == [3, 4, 5], '投掷物分类异常')
-    full = ['ar15', 'usp45', 'dagger', 'grenade', 'flashgrenade', 'test_smoke']
-    require(packed_bag(full) == full, '三类投掷位互相覆盖')
     counts = [0] * WIDTH
     for code, sid in ids.items():
         column = column_of(table['by_code'][code])
@@ -324,7 +511,7 @@ def audit(lab, room):
             actual[2] = 'dagger'
         check_export(room, actual)
         counts[column] += 1
-    require(counts == [146, 39, 40, 19, 1, 0], '武器类别数量错误')
+    require(counts == [146, 39, 40, 19, 1, int(bool(PROJECT))], '武器类别数量错误')
     for op, key, ids in [('equip', 'human', range(1, 21)), ('equip_mutant', 'mutant', range(2001, 2006))]:
         for tid in ids:
             lab.v = lab.save.view(op, tid, 0, lab.v['rev'])
@@ -332,7 +519,8 @@ def audit(lab, room):
     for bag in range(6):
         lab.v = lab.save.view('select_bag', bag, 0, lab.v['rev'])
         require(room.inventory().selected == bag, '背包切换失败')
-    print('245 weapons / 146 primary / 39 secondary / 40 melee / 19 grenades / 1 flash / 0 smoke / 25 roles / 8 items / 6 bags OK')
+    print('%d weapons / 146 primary / 39 secondary / 40 melee / 19 grenades / 1 flash / %d smoke / 25 roles / 8 items / 6 bags OK'
+          % (sum(counts), counts[5]))
 
 
 def exercise(lab, data):
@@ -359,7 +547,8 @@ def edge_cases(lab):
                     ['-', '-', '-', 'grenade', 'grenade', '-'],
                     ['-', '-', '-', 'flashgrenade', 'flashgrenade', '-'],
                     ['-', '-', '-', '-', 'flashgrenade', 'highgrenade'],
-                    ['-', '-', '-', '-', '-', 'smoke']):
+                    ['-', '-', '-', '-', 'smoke', 'smoke'],
+                    ['-', '-', '-', '-', '-', 'missing_weapon']):
         bad = empty.split(',')
         bad[-WIDTH:] = bad_bag
         try:
@@ -373,13 +562,43 @@ def edge_cases(lab):
     prepare(lab, setup(lab, ','.join(flash)))
     require(snapshot(lab).split(',') == flash, '只带闪光弹时回读出错')
     lab.leave()
-    repeated = ','.join(['0', '2', '2001'] + ['ak47_g', 'deagle', 'laser_sword', 'grenade', 'flashgrenade', '-'] * BAGS)
+    flash[0] = '0'
+    room = prepare(lab, setup(lab, ','.join(flash)))
+    exported = room.loadout.read_text('ascii').splitlines()
+    require('# battleBag 6 - - dagger flashgrenade - -' in exported and
+            '# battleBag 2 - - dagger' in exported and snapshot(lab).split(',') == flash,
+            '备用背包的闪光弹、默认匕首或空栏导出异常')
+    lab.leave()
+    if PROJECT:
+        smoke = empty.split(',')
+        smoke[-1] = 'smoke'
+        prepare(lab, setup(lab, ','.join(smoke)))
+        require(snapshot(lab).split(',') == smoke, '单带烟雾弹回读失败')
+        lab.leave()
+        smoke[0] = '0'
+        room = prepare(lab, setup(lab, ','.join(smoke)))
+        require('# battleBag 6 - - dagger smoke - -' in room.loadout.read_text('ascii').splitlines(),
+                '备用背包烟雾弹导出失败')
+        lab.leave()
+        lab.respond(0, 'warehouse')
+        panel = lab.respond(0, 'bag5')
+        require(lab.choices['throw2']['itemId'] == SMOKE_ID and 'cellBoom1' in panel['slots'],
+                '仓库缺少烟雾弹快捷栏')
+        lab.respond(0, 'throw2')
+        require(snapshot(lab) == empty, '快捷卸下烟雾弹失败')
+        lab.respond(0, 'throw2')
+        smoke[0] = '5'
+        require(snapshot(lab).split(',') == smoke, '快捷装备烟雾弹失败')
+    bag_codes = ['ak47_g', 'deagle', 'laser_sword', 'grenade', 'flashgrenade', 'smoke' if PROJECT else '-']
+    repeated = ','.join(['0', '2', '2001'] + bag_codes * BAGS)
     # The item sweep may have needed further copies for other bags. Compare
     # actual per-code quantities, including any preexisting copies.
     def quantities():
         return Counter(r['itemId'] for r in lab.v['warehouse'] if r['kind'] == 1)
     expected_counts = quantities()
-    for code in ('ak47_g', 'deagle', 'laser_sword', 'grenade', 'flashgrenade'):
+    for code in bag_codes:
+        if code == '-':
+            continue
         tid = lab.save.t['by_code'][code]['id']
         expected_counts[tid] = max(expected_counts[tid], BAGS)
     for _ in range(2):
@@ -397,7 +616,10 @@ def edge_cases(lab):
             '卸下武器误改其他背包')
     lab.action(0, button)
     require(snapshot(lab) == '5' + repeated[1:], '装回武器失败')
-    for key, col in [('cellBoom1', 3), ('cellBoom2', 4)]:
+    for col, code in enumerate(bag_codes[3:], 3):
+        if code == '-':
+            continue
+        key = 'cellBoom%d' % (col-2)
         lab.respond(0, 'bag5')
         view = lab.v['bagView'][5]
         button = next(k for k, row in lab.choices.items() if row['itemId'] == view[key]['itemId'])
@@ -407,7 +629,8 @@ def edge_cases(lab):
         require(snapshot(lab).split(',') == expected, '卸下投掷物影响了其他栏位')
         lab.action(0, button)
         require(snapshot(lab) == '5' + repeated[1:], '重新装备投掷物失败')
-    require('手雷' in lab.gear_label() and '闪光弹' in lab.gear_label(), '投掷物摘要不完整')
+    require('手雷' in lab.gear_label() and '闪光弹' in lab.gear_label() and
+            (not PROJECT or '烟雾弹' in lab.gear_label()), '投掷物摘要不完整')
     page = lab.respond(0, 'map42')
     require(lab.mode == 6 and lab.scene == 31 and page['section'] == 'create' and
             not any(r.get('action') in ('mode14', 'map42') for r in page['rows']), '需要固定房间模式')
@@ -430,48 +653,25 @@ def play(lab):
     print(lab.score or '本地大厅已关闭。')
 
 
-def select_host(lab):
-    # One isolated interpreter per local session. The launcher holds the
-    # verified executable and its settings open throughout this session.
-    import local_room
-    path = Path(os.environ['D31_LOCAL_HOST'])
-    require(path.is_absolute() and path.name == 'RoomHost.exe' and path.is_file()
-            and path.with_name('bio.ini').is_file(), '缺少配套的修订房间')
-    require(Path(os.environ['D31_COMPONENT_ROOT']).samefile(BASE)
-            and isinstance(lab.host, local_room.LocalRoom), '未识别配套的本地组件')
-    # Persist only in this short-lived interpreter. No component file is changed.
-    local_room.SERVER = path
-    return path
-
-
-def check_host(lab, path):
-    # Exercise the normal Create -> Open path without starting either UI or a client.
-    observed = set()
-    progress = lab.host._progress
-    def read_line(line):
-        if line.strip() == b'LOCAL_AI_OK ' + os.environ['D31_LOCAL_MODEL'].encode('ascii'):
-            observed.add('policy')
-        if b'local settings human=100 infected=9000 serumBlocks=1 mother=40000 hero=12000 growth=400 tracers=0 impact=1' in line:
-            observed.add('rules')
-        progress(line)
-    lab.host._progress = read_line
-    try:
-        lab.action(0, 'openRoom')
-        require(lab.host.active and lab.player.proc is None and
-                Path(lab.host.proc.args[0]).samefile(path), '未启动修订后的房间')
-        require(observed == {'rules', 'policy'}, '推理或规则回读不一致')
-        print('HOST_OK', lab.host.inventory, 'rules=ok ai=ok player=off')
-    finally:
-        lab.host.close()
-        lab.host._progress = progress
+def receive_module(name):
+    # Read only the two launcher resources before any interactive loadout messages.
+    import types
+    size = int(sys.argv.pop(1))
+    require(0 < size < 131072, '接入脚本长度错误')
+    raw = sys.stdin.buffer.read(size)
+    require(len(raw) == size, '接入脚本不完整')
+    module = types.ModuleType(name)
+    sys.modules[name] = module
+    exec(compile(raw, name + '.py', 'exec'), module.__dict__)
+    return module
 
 
 def main(op, data):
-    require(op in ('check', 'audit', 'bridge', 'play', 'hostCheck'), '无效的本地大厅操作')
+    require(PROJECT and op in ('check', 'audit', 'play', 'hostCheck', 'bridge'), '无效的本地大厅操作')
     with tempfile.TemporaryDirectory(prefix='Desert31-local-') as tmp:
         lab = LocalHall(BASE / 'display', Path(tmp))
         try:
-            host_path = select_host(lab)
+            project.attach(lab, op == 'play')
             selected = setup(lab, data)
             if op == 'play':
                 play(lab)
@@ -483,15 +683,23 @@ def main(op, data):
                 selected = setup(lab, snapshot(lab))
             room = prepare(lab, selected)
             if op == 'hostCheck':
-                check_host(lab, host_path)
-            if op == 'audit':
+                project.check_open(lab)
+            elif op == 'audit':
                 audit(lab, room)
                 edge_cases(lab)
-            require(not lab.host.active and lab.player.proc is None, '诊断结束时仍存在对局进程')
+            elif op == 'check':
+                project.battle_source(lab.host, check_smoke=True)
+            require(not lab.host.active and lab.player.proc is None, '自检结束时仍有对局进程')
             print('ROOM_OK')
         finally:
             lab.leave()
 
 
 if __name__ == '__main__':
-    main(*sys.argv[1:])
+    receive_module('room')
+    project = receive_module('project_hall')
+    try:
+        main(*sys.argv[1:])
+    except ValueError as exc:
+        print('CHECK_ERROR ' + str(exc).splitlines()[0][:160], file=sys.stderr)
+        raise SystemExit(1)

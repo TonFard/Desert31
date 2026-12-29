@@ -85,7 +85,7 @@ internal sealed class Observations
     internal static bool LocalLobbyActive()
     {
         using(var current=Process.GetCurrentProcess())
-        foreach(string name in new[]{"双击开始","DisplayTest","SSJJLocalServer.Lobby","RoomHost"})
+        foreach(string name in new[]{"双击开始","DisplayTest","SSJJLocalServer.Lobby","RoomHost","SSJJLocalServer.Desert31"})
         {
             bool active=false;
             foreach(var p in Process.GetProcessesByName(name))
@@ -96,6 +96,7 @@ internal sealed class Observations
                     if(path==null)continue;
                     string dir=Path.GetDirectoryName(path);
                     if(name=="RoomHost")active=File.Exists(Path.Combine(dir,"bio.ini")) && File.Exists(Path.Combine(dir,"Desert31.exe"));
+                    else if(name=="SSJJLocalServer.Desert31")active=true;
                     else if(name=="双击开始")active=File.Exists(Path.Combine(dir,"文件校验.sha256"));
                     else if(path.EndsWith(@"\display\DisplayTest.exe",StringComparison.OrdinalIgnoreCase) ||
                             path.EndsWith(@"\server\SSJJLocalServer.Lobby.exe",StringComparison.OrdinalIgnoreCase)){
