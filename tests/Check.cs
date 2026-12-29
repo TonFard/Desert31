@@ -93,7 +93,7 @@ static class Check
                 if (pass == 0) first = stream.ToString();
                 else Require(first == stream.ToString(), "round reset");
             }
-            Console.WriteLine("OK DGR1 FP16 | map 31 / mode 6 / 16 seats | 3 roles | " +
+            Console.WriteLine("OK DGR1 FP" + RoomPolicy.ModelBits + " | map 31 / mode 6 / 16 seats | 3 roles | " +
                               count + " decisions in " + timer.ElapsedMilliseconds + " ms | seat 0 excluded");
             return 0;
         }
