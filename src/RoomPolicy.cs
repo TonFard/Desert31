@@ -6,13 +6,20 @@ namespace Desert31
     // One instance per room, used only by the simulation thread. All times are match milliseconds.
     public sealed class RoomPolicy
     {
+#if DESERT_FP32
+        public const string ModelName = "desert31.fp32.dgr";
+        public const int ModelBits = 32, ModelBytes = 10504968;
+        public const string ModelSHA256 = "6325b6348c1e4707bc743a6adb7eb0083b37cfd4cb7434075f365d15372e5c78";
+#else
         public const string ModelName = "desert31.fp16.dgr";
+        public const int ModelBits = 16, ModelBytes = 5252488;
 #if LEGACY_LAUNCHER
         public const string ModelSHA256 = "451e2fd1711df012b44674b9998dc944ba09319124bfbc1a9669b06d8f250a2b";
 #else
         public const string ModelSHA256 = "db81ec92fde6e1c81d19004a704872ff420cfd70fa8f9eb25565358f920d9538";
 #endif
-        public const int ModelBytes = 5252488, IntervalMs = 500, Bots = 15;
+#endif
+        public const int IntervalMs = 500, Bots = 15;
         public const int SelfSize = 84, EntitySize = 200, VisibilitySize = 20;
         readonly DesertActors actors;
         readonly float[] blank = new float[DesertActors.MemorySize];
