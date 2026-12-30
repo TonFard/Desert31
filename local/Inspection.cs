@@ -85,13 +85,19 @@ internal sealed class Observations
     internal static bool LocalLobbyActive()
     {
         using(var current=Process.GetCurrentProcess())
+        {
+        // A probe launched by this very process (the room host running --check) would
+        // otherwise see itself in the process table and refuse to start a room that is
+        // not actually running. Ignore our own pid and anything below us.
+        var mine=Descendants(current.Id);
+        mine.Add(current.Id);
         foreach(string name in new[]{"双击开始","DisplayTest","SSJJLocalServer.Lobby","RoomHost","SSJJLocalServer.Desert31"})
         {
             bool active=false;
             foreach(var p in Process.GetProcessesByName(name))
             using(p){
                 try{
-                    if(active || p.SessionId!=current.SessionId)continue;
+                    if(active || p.SessionId!=current.SessionId || mine.Contains(p.Id))continue;
                     string path=ImagePath(p.Id);
                     if(path==null)continue;
                     string dir=Path.GetDirectoryName(path);
@@ -109,6 +115,47 @@ internal sealed class Observations
             if(active)return true;
         }
         return false;
+        }
+    }
+    // Take a snapshot of (pid, parent pid) once instead of re-reading for every process.
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern IntPtr CreateToolhelp32Snapshot(uint flags,uint pid);
+    [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
+    static extern bool Process32FirstW(IntPtr snapshot,ref PROCESSENTRY32W entry);
+    [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)]
+    static extern bool Process32NextW(IntPtr snapshot,ref PROCESSENTRY32W entry);
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct PROCESSENTRY32W {
+        internal int dwSize; internal int cntUsage; internal int th32ProcessID;
+        internal IntPtr th32DefaultHeapID; internal int th32ModuleID; internal int cntThreads;
+        internal int th32ParentProcessID; internal int pcPriClassBase; internal int dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=260)] internal string szExeFile;
+    }
+    static HashSet<int> Descendants(int root)
+    {
+        var result=new HashSet<int>();
+        IntPtr snap=CreateToolhelp32Snapshot(0x2,0);
+        if(snap==new IntPtr(-1))return result;
+        try{
+            var entry=new PROCESSENTRY32W();
+            entry.dwSize=Marshal.SizeOf(typeof(PROCESSENTRY32W));
+            if(!Process32FirstW(snap,ref entry))return result;
+            var children=new Dictionary<int,List<int>>();
+            do{
+                int pid=entry.th32ProcessID, parent=entry.th32ParentProcessID;
+                if(!children.ContainsKey(parent))children[parent]=new List<int>();
+                children[parent].Add(pid);
+            }while(Process32NextW(snap,ref entry));
+            var queue=new Queue<int>(new[]{root});
+            while(queue.Count>0){
+                int id=queue.Dequeue();
+                List<int> list;
+                if(!children.TryGetValue(id,out list))continue;
+                foreach(int child in list)
+                    if(result.Add(child))queue.Enqueue(child);
+            }
+        }finally{CloseHandle(snap);}
+        return result;
     }
 
     internal static Observations Read(string launcher)
