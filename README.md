@@ -160,11 +160,9 @@ echo $LASTEXITCODE
 .\Desert31.exe --room-check       # 房间自检
 .\Desert31.exe --gear-check       # 装备与背包（246 把武器）
 .\Desert31.exe --host-check       # 宿主与资源绑定
-.\Desert31.exe --resources-check  # 资源齐备性
-.\Desert31.exe --resources-fix    # 补齐缺失资源（需要联网）
 ```
 
-全部返回 0 表示通过。
+全部返回 0 表示通过。`--resources-check` / `--resources-fix` 属于 1.4.4 那条线的启动器，本版没有实现，传了会返回 2。
 
 ### 1.4.4 那套 V26 工具（可选）
 
