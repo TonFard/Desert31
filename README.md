@@ -22,7 +22,7 @@ Get-FileHash .\Desert31-1.5.0-Full.zip -Algorithm SHA256
 应该得到：
 
 ```text
-03e3220bef2075f459747dd243f79aa450ee6c1ae656399370eb6908b7eac07e
+918be6a0e43d7db49e33ae2801f5b6a677afdf407aef7c4a9b1d3aee1ecbc25f
 ```
 
 对不上就是下载断了，重下。
