@@ -22,7 +22,7 @@ Get-FileHash .\Desert31-1.5.0-Full.zip -Algorithm SHA256
 应该得到：
 
 ```text
-c7f707f496f533e1cd63722dda9e28da41ee9daf0b9afd65fdc490d93fc0f060
+03e3220bef2075f459747dd243f79aa450ee6c1ae656399370eb6908b7eac07e
 ```
 
 对不上就是下载断了，重下。
@@ -201,6 +201,12 @@ fileInfo.LastWriteTimeUtc.Ticks - 621355968000000000L != result2   // 必须是�
 ### 3. bulk 只有 321 个文件，换台电脑取不到武器资源
 
 严格核对（把构建机工程目录藏起来）发现原包有 **2,366 个 key 不可达**，而 `--host-check` 仍返回 0 —— 它只查当前房间用到的那部分。已按宿主的 245 把可用清单（`work\weapons.txt`，硬编码断言）加 5 个变异体爪子（`metalman` / `petrified` / `phantom` / `twine` / `liandaoMonther`）补齐到 492 个。
+
+### 4. 资源表在包里是「未定位」状态
+
+`work\weapon_assets.csv` 的 path 列故意写成不存在的占位路径。首次运行 `Desert31.exe` 时自动重指向你实际解压的位置（组件 `resources\battle` 优先，`bulk` 兜底）并重算时间戳。
+
+这是必须的：U5400 宿主用「绝对路径 + 100 纳秒修改时间戳」双重锁定每个资源，ZIP 解压一定会改写时间戳。所以**第一次启动会多花几秒写这张表，属正常现象**，之后不再改动。
 
 ### 已知限制
 
