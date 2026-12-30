@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -57,7 +57,11 @@ internal sealed class Weapon
         var f=line.Split('|');Code=f[0];Name=f[1];Year=f[3];
         int type=Int32.Parse(f[2]);
         if(!Regex.IsMatch(Code,"^[a-zA-Z0-9_]+$") || type<0 || type>=Kinds.Length ||
-            (Year!="2014" && Year!="2015" && Year!="2016"))throw new InvalidDataException("武器表错误");
+            (Year!="2014" && Year!="2015" && Year!="2016"
+#if PROJECT_HALL
+            && !(Code=="smoke" && type==8 && Year=="2019")
+#endif
+            ))throw new InvalidDataException("武器表错误");
         Kind=Kinds[type];
         Slot=type==0?2:type<=5?0:type==6?1:type==7?Grenade:type==9?Flash:Smoke;
         nameKey=Norm(Name);
@@ -153,12 +157,23 @@ internal sealed class Gear
         }
         return g;
     }
+#if PROJECT_HALL
+    // Import old equipment once. A preview loadout must not break the stable launcher.
+    internal static string FilePath { get {return Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Desert31-U4200-Test","bags-u5400.txt");} }
+#else
     internal static string FilePath { get {return Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Desert31-U4200-Test","bags-2016-v2.txt");} }
+#endif
     internal static Gear Read(string path)
     {
-        if(path==FilePath && !File.Exists(path))
-            path=Path.Combine(Path.GetDirectoryName(path),"bags-2016.txt");
+        if(path==FilePath && !File.Exists(path)){
+#if PROJECT_HALL
+            path=Path.Combine(Path.GetDirectoryName(path),"bags-2016-v2.txt");
+            if(!File.Exists(path))
+#endif
+                path=Path.Combine(Path.GetDirectoryName(path),"bags-2016.txt");
+        }
         var f=new FileInfo(path);
         if(!f.Exists)return new Gear();
         if((f.Attributes&FileAttributes.ReparsePoint)!=0 || f.Length>4096)throw new InvalidDataException();

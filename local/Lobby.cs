@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+﻿// SPDX-License-Identifier: MIT
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -15,7 +15,9 @@ internal sealed class Lobby
     internal const string Entry="双击开始.exe";
     internal const string Inventory="清单.sha256";
     const string Kit=@"V26本地房间\2016组件";
-    const string Model="server/"+RoomPolicy.ModelName;
+    // The existing installation has its own pinned FP16 file. The local host embeds a separate FP32 model.
+    const string Model="server/desert31.fp16.dgr";
+    const int OriginalModelBytes=5252488;
     const string Host="server/SSJJLocalServer.Lobby.exe";
     const string Runtime="runtime/python.exe";
     const string BaseCore="e6d9d57850fe44b816b5205d69013972f3c7d7248419026c1882b8bb0d5ad9b7";
@@ -24,7 +26,7 @@ internal sealed class Lobby
     internal string Root, BattleVersion, Error;
     internal bool Enhanced, NeedsBattle;
     internal bool Ready { get {return Root!=null && BattleVersion!=null && Error==null;} }
-    internal string Label { get {return "开发配置已核验 · 按 4 切换投掷物";} }
+    internal string Label { get {return "1–4 切武器  /  G 丢枪  /  B 换包或职业";} }
 
     static string Home
     {
@@ -41,6 +43,18 @@ internal sealed class Lobby
         foreach(string child in new[]{"组件","本地房间组件",@"本地房间\组件","2016组件"})
             if(File.Exists(Path.Combine(dir,child,Inventory)))return Path.Combine(dir,child);
         return Path.Combine(dir,Kit);
+    }
+    // Locate the room component this copy carries, without needing a launcher yet.
+    // Returns null when the package ships no component (then bulk is the only fallback).
+    internal static string FindComponent(string root)
+    {
+        try{
+            foreach(string dir in new[]{root,Path.Combine(root,Kit)}){
+                string candidate=ComponentRoot(dir);
+                if(File.Exists(Path.Combine(candidate,Inventory)))return candidate;
+            }
+        }catch(Exception){}
+        return null;
     }
     static bool Candidate(string dir)
     {
@@ -271,7 +285,7 @@ internal sealed class Lobby
             if(entries[Model]!="451e2fd1711df012b44674b9998dc944ba09319124bfbc1a9669b06d8f250a2b")
                 throw new InvalidDataException("权重与房间组件不匹配。");
             using(var original=File.OpenRead(Resolve(l.Root,Model)))
-                if(original.Length!=RoomPolicy.ModelBytes)throw new InvalidDataException("组件文件长度不匹配。");
+                if(original.Length!=OriginalModelBytes)throw new InvalidDataException("组件文件长度不匹配。");
         }
         if(launcher!=null)l.BattleVersion=Compatible(launcher,l.Root,entries,token);
         if(l.BattleVersion==null){l.NeedsBattle=true;l.Error="官方战斗组件缺失或与本地房间不匹配。";}
@@ -303,27 +317,74 @@ internal sealed class Lobby
         return builtin??first??new Lobby();
     }
 
-    // The original kit stays pinned to its own manifest. The update is separate
-    // and both files are held read-only until the local lobby closes.
+    // A separate, verified local project supplies the host and its private data.
+    static string ProjectRoot()
+    {
+        string hint=Resolve(ExecutableFolder,"房间目录.txt");
+        if(File.Exists(hint)){
+            string root=ReadHint(hint);
+            if(root==null || !Directory.Exists(root))
+                throw new InvalidDataException("房间目录.txt 应只写一行已有工程的本机绝对路径。");
+            return Path.GetFullPath(root);
+        }
+        if(Directory.Exists(Path.Combine(ExecutableFolder,"server")))return ExecutableFolder;
+        var parent=new DirectoryInfo(ExecutableFolder).Parent;
+        return parent==null?ExecutableFolder:parent.FullName;
+    }
+
     static FileStream OpenUpdate(string name,string expected)
     {
-        string path=Resolve(ExecutableFolder,name);
-        if(!File.Exists(path))throw new InvalidDataException("本地修订缺少 "+name+"，请检查启动目录。");
+        string path=Resolve(ProjectRoot(),name=="RoomHost.exe"?
+            "server/SSJJLocalServer.Desert31.exe":"work/bio.ini");
+        if(!File.Exists(path))throw new InvalidDataException("缺少配套的 U5400 房间或规则。请按说明设置房间目录.txt。");
         var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);
         try{
             if(Digest(file)!=expected)throw new InvalidDataException("本地修订文件校验失败，请保留配套的房间程序和规则。");
             return file;
         }catch{file.Dispose();throw;}
     }
-    static void CheckUpdate()
+    internal static void CheckWeights()
+    {
+        string path=Resolve(ExecutableFolder,RoomPolicy.ModelName);
+        var ai=RoomPolicy.Open(path,31,6,16);
+        if(LocalRoom.Run(ai)!=60)throw new InvalidDataException("U5400 推理测试失败。");
+    }
+
+    internal static void CheckUpdate()
     {
         using(var host=OpenUpdate("RoomHost.exe",RoomPins.Host))
         using(var rules=OpenUpdate("bio.ini",RoomPins.Rules)){}
     }
     internal static void CheckUpdateModel()
     {
+        // The graphical hall runs this probe before it ever builds a Lobby, so on a
+        // fresh extraction the table still holds the placeholder paths shipped in the
+        // ZIP and the host aborts with "invalid argument" style errors. Repair it first,
+        // using the component this copy actually carries.
+        EnsureAssets(FindComponent(ProjectRoot()));
         using(var host=OpenUpdate("RoomHost.exe",RoomPins.Host))
         using(var rules=OpenUpdate("bio.ini",RoomPins.Rules)){
+#if PROJECT_HALL
+            string bag=Path.GetTempFileName();
+            try{
+                File.WriteAllText(bag,"# lobby 6 31 1\n# limitNumber 16\n# ruleType 3\n# ruleValue 5\nak47\ndeagle\ndagger\n",Encoding.ASCII);
+                var task=new ProcessStartInfo(host.Name,"0 0 --bio --map=31 --check --loadout=\""+bag+"\""){
+                    CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(host.Name),
+                    RedirectStandardOutput=true,RedirectStandardError=true
+                };
+                using(var p=Process.Start(task)){
+                    var output=p.StandardOutput.ReadToEndAsync();
+                    var errors=p.StandardError.ReadToEndAsync();
+                    if(!p.WaitForExit(20000)){
+                        // Only the disposable --check subprocess started above belongs to this probe.
+                        try{p.Kill();p.WaitForExit(3000);}catch(InvalidOperationException){}
+                        throw new InvalidDataException("房间自检超时，请检查依赖后重试。");
+                    }
+                    if(p.ExitCode!=0 || !output.Result.Contains(RoomPins.Signature))
+                        throw new InvalidDataException("自制大厅未能核对训练房间模型。");
+                }
+            }finally{File.Delete(bag);}
+#else
             var task=new ProcessStartInfo(host.Name,"--model-check"){
                 CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=ExecutableFolder,
                 RedirectStandardOutput=true,RedirectStandardError=true
@@ -333,19 +394,80 @@ internal sealed class Lobby
                    p.StandardOutput.ReadToEnd().Trim()!="LOCAL_AI_OK "+RoomPins.Model)
                     throw new InvalidDataException("本地房间中的新权重未通过自检。");
             }
+#endif
         }
     }
 
-    // --host-check only opens the local room, and never starts a client or the graphical lobby.
+
+    // The host pins every weapon bundle by absolute path and a 100 ns timestamp
+    // recorded on the build machine, so a copied installation fails the room
+    // check. Re-point the table to the files this copy actually has. Rows for
+    // weapons this room never equips are left alone; the host only checks used ones.
+    static void EnsureAssets(string componentRoot)
+    {
+        string root=ProjectRoot();
+        string table=Path.Combine(Path.Combine(root,"work"),"weapon_assets.csv");
+        if(!File.Exists(table))throw new InvalidDataException("缺少 work\\weapon_assets.csv，无法核对武器资源。");
+        string battle=componentRoot==null?null:Path.Combine(Path.Combine(componentRoot,"resources"),"battle");
+        var lines=File.ReadAllLines(table,Encoding.UTF8);
+        bool changed=false;
+        for(int i=1;i<lines.Length;i++){
+            string line=lines[i];
+            if(line.Length==0)continue;
+            int a=line.IndexOf(',');
+            int b=a<0?-1:line.IndexOf(',',a+1);
+            int c=b<0?-1:line.IndexOf(',',b+1);
+            int d=c<0?-1:line.IndexOf(',',c+1);
+            if(d<0)continue;
+            string key=line.Substring(0,a);
+            string md5=line.Substring(a+1,b-a-1);
+            string size=line.Substring(b+1,c-b-1);
+            string stamp=line.Substring(c+1,d-c-1);
+            string oldPath=line.Substring(d+1);
+            long bytes,tick;
+            if(long.TryParse(size,out bytes) && bytes>0 && long.TryParse(stamp,out tick) &&
+               File.Exists(oldPath)){
+                var current=new FileInfo(oldPath);
+                if(current.Length==bytes && current.LastWriteTimeUtc.Ticks-621355968000000000L==tick)continue;
+            }
+            string found=null;
+            if(battle!=null){
+                string candidate=Path.Combine(battle,md5+".bundle");
+                if(File.Exists(candidate))found=candidate;
+            }
+            if(found==null){
+                int slash=key.IndexOf('/');
+                if(slash>0){
+                    string candidate=Path.Combine(Path.Combine(Path.Combine(root,"bulk"),key.Substring(0,slash)),
+                        key.Replace('/','_')+"_"+md5+".bundle");
+                    if(File.Exists(candidate))found=candidate;
+                }
+            }
+            if(found==null)continue;
+            var info=new FileInfo(found);
+            if(info.Length!=bytes)continue;
+            lines[i]=key+","+md5+","+size+","+(info.LastWriteTimeUtc.Ticks-621355968000000000L)+","+found;
+            changed=true;
+        }
+        if(!changed)return;
+        string pending=table+".new";
+        File.WriteAllLines(pending,lines,new UTF8Encoding(true));
+        File.Copy(pending,table,true);
+        File.Delete(pending);
+    }
+
+    // Verify a disposable room without opening the graphical client.
     internal static int Diagnose(string root,bool verifyProfile,bool hostCheck=false,bool audit=false)
     {
         try{
+            CheckWeights();
             string client=OfficialClient.Find(OfficialClient.Candidates());
             if(client==null)return 3;
             Lobby room=Find(root,client,CancellationToken.None,true);
             if(room.Root==null || !Candidate(room.Root))return 4;
             if(room.NeedsBattle)return 6;
             if(!room.Ready)return 5;
+            EnsureAssets(room.Root);
             CheckUpdateModel();
             if(verifyProfile){
                 EnsureIdle(client);
@@ -366,6 +488,7 @@ internal sealed class Lobby
     internal string Open(string launcher,CancellationToken token,string selection=null,Action onStart=null,Func<bool,string,string> exchange=null)
     {
         if(!Ready)throw new InvalidOperationException("本地房间组件尚未通过校验。");
+        EnsureAssets(Root);
         CheckUpdateModel();
         OfficialClient.CheckOrOpen(launcher,false,false);
         EnsureIdle(launcher);
@@ -387,6 +510,7 @@ internal sealed class Lobby
     internal string Run(string launcher,string data,string operation,Func<bool,string,string> exchange=null)
     {
         if(!Ready)throw new InvalidOperationException("本地组件未通过检查。");
+        EnsureAssets(Root);
 #if TEST
         if(operation!="check" && operation!="audit" && operation!="bridge")throw new InvalidOperationException("Tests cannot start a match.");
 #else
@@ -398,10 +522,12 @@ internal sealed class Lobby
         var files=Parse(Manifest(Root,Inventory,out pin));
         if(!Enhanced || pin!=AiCore)throw new InvalidDataException("清单发生变化。");
         byte[] src=Encoding.UTF8.GetBytes(Weapon.Resource("RoomAdapter.py"));
+        byte[] monitor=Encoding.UTF8.GetBytes(Weapon.Resource("room.py"));
+        byte[] project=Encoding.UTF8.GetBytes(Weapon.Resource("project_hall.py"));
         const string loader="import sys; exec(compile(sys.stdin.buffer.read(int(sys.argv.pop(1))), 'RoomAdapter.py', 'exec'))";
         var start=new ProcessStartInfo{
             FileName=runtime,WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,
-            Arguments="-I -B -S -X utf8 -c \""+loader+"\" "+src.Length+" "+operation+" "+validated,
+            Arguments="-I -B -S -X utf8 -c \""+loader+"\" "+src.Length+" "+monitor.Length+" "+project.Length+" "+operation+" "+validated,
             RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
         };
@@ -418,6 +544,16 @@ internal sealed class Lobby
             start.EnvironmentVariables["D31_COMPONENT_ROOT"]=Root;
             start.EnvironmentVariables["D31_LOCAL_HOST"]=host.Name;
             start.EnvironmentVariables["D31_LOCAL_MODEL"]=RoomPins.Model;
+            start.EnvironmentVariables["D31_GENERATION"]=RoomPins.Generation;
+            start.EnvironmentVariables["D31_HOST_HASH"]=RoomPins.Host;
+#if PROJECT_HALL
+            start.EnvironmentVariables["D31_PROJECT_RUNTIME"]="embedded";
+            string diagnostics=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Desert31","U5400");
+            if(operation=="play")Directory.CreateDirectory(diagnostics);
+            start.EnvironmentVariables["D31_PROJECT_HALL"]=diagnostics;
+#endif
+            if(operation=="hostCheck")start.EnvironmentVariables["D31_BOT_PROBE"]="1";
             if(Digest(input)!=files[Runtime])throw new InvalidDataException("本地房间组件已变化，请重新检查。");
             using(var p=Process.Start(start)){
                 if(p==null)throw new IOException("无法打开本地房间。");
@@ -427,9 +563,14 @@ internal sealed class Lobby
                     // Frame the bundled adapter by its byte length. Subsequent
                     // messages contain validated loadouts only, never commands.
                     pipe.Write(src,0,src.Length);
+                    pipe.Write(monitor,0,monitor.Length);
+                    pipe.Write(project,0,project.Length);
                     pipe.Flush();
                     string line;
                     while((line=p.StandardOutput.ReadLine())!=null){
+                        if(line.StartsWith("MEDAL ",StringComparison.Ordinal)){
+                            continue;
+                        }
                         bool edit=line.StartsWith("EDIT ",StringComparison.Ordinal);
                         if(edit || line.StartsWith("SAVE ",StringComparison.Ordinal)){
                             if(exchange==null || line.Length>1024)throw new IOException("仓库通信无效。");
@@ -447,6 +588,9 @@ internal sealed class Lobby
                 if(p.ExitCode!=0){
                     errors.Wait();
                     if(operation!="play")Console.Error.WriteLine(errors.Result);
+                    foreach(string line in errors.Result.Split('\n'))
+                        if(line.StartsWith("CHECK_ERROR ",StringComparison.Ordinal))
+                            throw new IOException(line.Substring(12).Trim());
                     throw new IOException("房间初始化失败。请关闭已有大厅，检查房间组件与当前配装。");
                 }
                 if(operation!="play" && !result.EndsWith("ROOM_OK"))throw new IOException("房间回读失败。");

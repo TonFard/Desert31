@@ -27,8 +27,8 @@ namespace Desert31
                 if (!String.Equals(hash, RoomPolicy.ModelSHA256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Model SHA-256");
                 stream.Position = 0;
-                if (reader.ReadUInt32() != 0x31524744 || reader.ReadInt32() != 16)
-                    throw new InvalidDataException("Expected DGR1 FP16");
+                if (reader.ReadUInt32() != 0x31524744 || reader.ReadInt32() != RoomPolicy.ModelBits)
+                    throw new InvalidDataException("Expected DGR1 FP" + RoomPolicy.ModelBits);
                 for (int i = 0; i < 3; i++) actors[i] = new Actor(reader, i == 2 ? 10 : 12);
                 if (stream.Position != stream.Length) throw new InvalidDataException("Model layout");
             }
@@ -61,22 +61,41 @@ namespace Desert31
             var x = new float[n];
             for (int i = 0; i < n; ++i)
             {
+#if DESERT_FP32
+                x[i] = r.ReadSingle();
+                if (float.IsNaN(x[i]) || float.IsInfinity(x[i])) throw new InvalidDataException("Non-finite parameter");
+#else
                 int bits = r.ReadUInt16(), exp = (bits >> 10) & 31, m = bits & 1023;
                 if (exp == 31) throw new InvalidDataException("Non-finite parameter");
                 float v = exp == 0 ? m / 16777216f : (1024f + m) * (1 << exp) / 33554432f;
                 x[i] = (bits & 32768) == 0 ? v : -v;
+#endif
             }
             return x;
         }
 
         static float Dot(float[] x, int ix, float[] y, int iy, int n)
         {
-            float sum = 0;
             int end = ix + n;
+#if DESERT_FP32
+            // Four independent wide accumulators reduce drift across GRU updates.
+            double a = 0, b = 0, c = 0, d = 0;
+            for (; ix + 3 < end; ix += 4, iy += 4)
+            {
+                a += (double)x[ix] * y[iy];
+                b += (double)x[ix+1] * y[iy+1];
+                c += (double)x[ix+2] * y[iy+2];
+                d += (double)x[ix+3] * y[iy+3];
+            }
+            for (; ix < end; ix++, iy++) a += (double)x[ix] * y[iy];
+            return (float)((a + b) + (c + d));
+#else
+            float sum = 0;
             for (; ix + 3 < end; ix += 4, iy += 4)
                 sum += x[ix] * y[iy] + x[ix+1] * y[iy+1] + x[ix+2] * y[iy+2] + x[ix+3] * y[iy+3];
             for (; ix < end; ix++, iy++) sum += x[ix] * y[iy];
             return sum;
+#endif
         }
 
         sealed class Dense

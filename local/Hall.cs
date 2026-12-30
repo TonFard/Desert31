@@ -72,21 +72,25 @@ internal sealed class Hall : Form
         editor=editing!=null;
         try{gear=editor?Gear.Parse(editing):Gear.Read(save);}
         catch(Exception){gear=new Gear();badSave=true;}
-        Text="Desert31    ·    死亡沙漠    /    开发配置 · 血清修订 · 配装仓库";
+#if PROJECT_HALL
+        Text="Desert31    ·    自制大厅预览    /    死亡沙漠 · "+RoomPins.Generation+" · 配装仓库";
+#else
+        Text="Desert31    ·    死亡沙漠    /    训练人机 · "+RoomPins.Generation+" · 对局修订 · 配装仓库";
+#endif
         BackColor=bg;ForeColor=white;Font=normal;DoubleBuffered=true;
         AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(1024,672);StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         Box(this,gold,24,20,4,49);
-        TextAt(this,"DESERT31   /   开发配置",41,14,241,25,14,gold,true);
+        TextAt(this,"DESERT31   /   "+RoomPins.Generation+"  本地人机",41,14,241,25,14,gold,true);
         TextAt(this,"死亡沙漠",39,33,166,43,28,white,true);
-        TextAt(this,"普通变异战      /      1 名玩家 + 15 名人机      /      5 回合",199,34,465,37,15,muted);
+        TextAt(this,"普通变异战   /   1 名玩家 + 15 个电脑席位   /   5 回合",199,34,465,37,15,muted);
         Btn(this,"玩家说明",657,24,105,40,Guide);
         Btn(this,"游戏规则",772,24,105,40,Rules);
         if(!editor)Btn(this,"组件检查",888,24,112,40,ShowSetup);
         desk=Box(this,bg,24,87,976,486);
         var left=Box(desk,card,0,0,299,486);
         TextAt(left,"出战背包",18,10,120,33,19,white,true);
-        TextAt(left,"经典装备",161,11,122,31,14,mint).TextAlign=ContentAlignment.MiddleRight;
+        TextAt(left,hasSmoke?"三类投掷物":"经典装备",161,11,122,31,14,mint).TextAlign=ContentAlignment.MiddleRight;
         for(int i=0;i<bags.Length;i++){
             int n=i;
             bags[i]=Btn(left,(n+1).ToString(),18+45*i,51,38,34,()=>{
@@ -122,7 +126,10 @@ internal sealed class Hall : Form
         clear=Btn(right,"清空",564,55,81,39,()=>{search.Clear();Filter(-1);search.Focus();});
         for(int i=0;i<filters.Length;i++){
             int n=i-1;
-            filters[i]=Btn(right,n<0?"全部":Weapon.Slots[n],18+90*i,104,86,34,()=>Filter(n));
+            filters[i]=Btn(right,n<0?"全部":Weapon.Slots[n],18+90*i,104,86,34,()=>{
+                if(n==Weapon.Smoke && hasSmoke)search.Clear();
+                Filter(n);
+            });
         }
         TextAt(right,"武器名称",31,143,182,27,13,muted);
         TextAt(right,"类别",278,143,77,27,13,muted);
@@ -147,7 +154,8 @@ internal sealed class Hall : Form
             if(e.KeyCode==Keys.Escape){search.Clear();e.SuppressKeyPress=true;}
         };
         status=TextAt(this,"正在检查组件",25,587,520,31,17,mint,true);
-        hint=TextAt(this,"按名称、代号或拼音首字母搜索，如「黄金 AK」「白银M4」「hjawm」。",25,618,523,32,14,muted);
+        hint=TextAt(this,hasSmoke?"可同时携带手雷、闪光弹和烟雾弹。对局中按 4 轮换。":
+            "按名称、代号或拼音首字母搜索，如「黄金 AK」「白银M4」「hjawm」。",25,618,523,32,14,muted);
         if(!editor)online=Btn(this,"查看微端状态",552,592,205,56,()=>{
             string requested=online.Text;
             ShowSetup();
@@ -180,6 +188,18 @@ internal sealed class Hall : Form
             if(e.Control&&e.KeyCode==Keys.F&&!overlay.Visible){search.Focus();search.SelectAll();e.SuppressKeyPress=true;}
         };
         pulse.Tick+=delegate{RefreshState();};
+#if PROJECT_HALL
+        if(!preview && !editor){
+            bool enterOnce=true;
+            pulse.Tick+=delegate{
+                if(enterOnce && setup.CanPlay && !setup.InRoom){
+                    enterOnce=false;
+                    setup.StartRoom();
+                }
+                if(setup.InRoom)enterOnce=false;
+            };
+        }
+#endif
         if(!preview)Shown+=delegate{setup.Prepare();pulse.Start();search.Focus();};
         FormClosing+=delegate(object s,FormClosingEventArgs e){
             if(setup.InRoom && e.CloseReason==CloseReason.UserClosing){
@@ -207,6 +227,11 @@ internal sealed class Hall : Form
                 window.Equip();
                 window.search.Text="闪光弹";
                 window.Equip();
+                if(hasSmoke){
+                    window.search.Text="smoke";
+                    window.Equip();
+                    Checks.Assert(window.gear.At(Weapon.Smoke).Code=="smoke","search the smoke code");
+                }
                 Checks.Assert(!window.Visible && !Visible && window.gear.At(2).Code=="laser_sword","hidden search from the original lobby");
                 return window.gear.Encode();
 #else
@@ -387,7 +412,10 @@ internal sealed class Hall : Form
            gear.At(Weapon.Flash).Code=="flashgrenade" && gear.At(Weapon.Smoke)==null,"separate throwables and weapons");
         search.Text="投掷物";Shot(dir,"throwables");
         Filter(Weapon.Smoke);Equip();Shot(dir,"smoke");
-        Checks.Assert(!put.Enabled && current.Count==0 && gear.At(Weapon.Flash)!=null,"unavailable smoke never replaces flash");
+        Checks.Assert(!put.Enabled && gear.At(Weapon.Flash).Code=="flashgrenade" &&
+            gear.At(Weapon.Grenade).Code=="highgrenade_g" &&
+            (hasSmoke ? current.Count==1 && gear.At(Weapon.Smoke).Code=="smoke" :
+                current.Count==0 && gear.At(Weapon.Smoke)==null),"separate smoke slot");
         search.Text="黄金";Filter(2);Shot(dir,"filtered");
         search.Text="不存在的名称";Equip();
         Checks.Assert(!put.Enabled && current.Count==0 && gear.At(2).Code=="nbr_knife_g","empty result cannot alter a slot");
@@ -397,7 +425,8 @@ internal sealed class Hall : Form
         var restored=Gear.Read(save);
         Checks.Assert(restored.Encode()==gear.Encode()&&restored.Bag==5 && restored.Person==19 && restored.Variant==3 && restored.At(0).Code=="awm_g","save sixth bag and roles");
         restored.Bag=0;
-        Checks.Assert(restored.At(0).Code=="ak47_g"&&!Visible,"first bag preserved, hidden UI");
+        Checks.Assert(restored.At(0).Code=="ak47_g" && (!hasSmoke || restored.At(Weapon.Smoke).Code=="smoke") &&
+            !Visible,"first bag preserved, hidden UI");
         setup.Shutdown();pulse.Dispose();
     }
 #endif

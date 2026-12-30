@@ -12,7 +12,7 @@ using System.Reflection;
 [assembly: AssemblyTitle("Desert31 · 死亡沙漠")]
 [assembly: AssemblyDescription("配装仓库、本地人机与官方微端助手。")]
 [assembly: AssemblyCompany("Desert31 contributors")]
-[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 internal sealed class Assistant : Form
 {
@@ -245,11 +245,11 @@ internal sealed class Assistant : Form
         if(HasRoom){
             Row(6,"已核验","本地房间组件与配套资源已通过检查",green);
             if(!lobby.Enhanced)Row(7,"房间自带","此房间使用自带人机，不加载内置模型",faint);
-            else Row(7,"已核验","开发配置与 15 席推理自检通过",green);
+            else Row(7,"已核验","U5400 已校验，开局后可查实际人机记录",green);
         }else{
             bool invalid=lobby!=null && lobby.Error!=null;
             Row(6,invalid?"未通过":"未发现",invalid?lobby.Error:"已有房间时，点「选择组件」指定原来的文件夹",gold);
-            if(modelVerified)Row(7,"已核验","内置权重自检通过，尚未接入本地房间",green);
+            if(modelVerified)Row(7,"已核验","U5400 模拟推理通过，未接入房间",green);
             else Row(7,"未接入","需要完整的本地房间组件",faint);
         }
     }
@@ -322,6 +322,13 @@ internal sealed class Assistant : Form
         token.ThrowIfCancellationRequested();
         if(closing)return;
         lobby=result;
+        if(lobby.Ready){
+            try{
+                await Task.Run(()=>lobby.Run(path,new Gear().Encode(),"check"),token);
+            }catch(OperationCanceledException){throw;}
+            catch(Exception ex){lobby.Error=ex.Message;}
+            if(closing)return;
+        }
 #if !TEST
         if(chosenRoot!=null)lobby.Remember();
 #endif
@@ -431,19 +438,30 @@ internal sealed class Assistant : Form
 #if LOCAL_UPDATE
             if(!modelVerified){
                 try{
-                    await Task.Run(()=>{Lobby.CheckUpdateModel();},token);
+                    await Task.Run(()=>{Lobby.CheckWeights();},token);
                     if(closing)return;
                     modelVerified=true;
                 }
                 catch(OperationCanceledException){throw;}
                 catch(Exception){
                     if(closing)return;
-                    Row(7,"未通过","内置模型读取失败",gold);
-                    Fail("内置权重校验失败","请核对本地修订目录中的两个程序和规则文件。");
+                    Row(7,"未通过","U5400 权重读取失败",gold);
+                    Fail("权重校验失败","请完整解压本版 ZIP，保留同目录的 desert31.fp32.dgr。");
                     return;
                 }
             }
 #endif
+            try{
+                await Task.Run(()=>Lobby.CheckUpdateModel(),token);
+            }
+            catch(OperationCanceledException){throw;}
+            catch(Exception ex){
+                if(closing)return;
+                Row(7,"已核验","U5400 模拟推理通过，尚未接入对局",green);
+                Row(6,"未通过","需配套工程，单独安装微端无法开局",gold);
+                Fail("配装和推理可用，房间未就绪",ex.Message);
+                return;
+            }
             var result=await Task.Run(()=>{
                 IEnumerable<string> paths=selected==null?(IEnumerable<string>)discover():new[]{selected};
                 return Inspection.Scan(paths,cache,download,
