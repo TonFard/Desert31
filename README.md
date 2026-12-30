@@ -22,7 +22,7 @@ Get-FileHash .\Desert31-1.5.0-Full.zip -Algorithm SHA256
 应该得到：
 
 ```text
-0f9698a0ed3425388cbf3dc22840de3eeffd41b1778cd3473813ae5778d7a79d
+c7f707f496f533e1cd63722dda9e28da41ee9daf0b9afd65fdc490d93fc0f060
 ```
 
 对不上就是下载断了，重下。
@@ -43,7 +43,7 @@ Get-FileHash .\Desert31-1.5.0-Full.zip -Algorithm SHA256
 
 右键 ZIP →「全部解压缩」→ 目标填 `D:\SSJJ`。
 
-> **必须完整解压。** 解压后约 1.2 GB、4,478 个文件。磁盘至少留 3 GB。
+> **必须完整解压。** 解压后约 1.2 GB、4,479 个文件。磁盘至少留 3 GB。
 
 ### 第 2 步：确认解压出来的目录长这样
 
